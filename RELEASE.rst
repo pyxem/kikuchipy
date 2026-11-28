@@ -27,6 +27,18 @@ Preparation
   From time to time, check the documentation links (``make linkcheck``).
   Fix broken links.
 
+- For a minor release, update the documentation version switcher list
+  ``doc/_static/switcher.json``.
+  The list has one entry per minor version (MAJOR.MINOR), pointing to the latest patch.
+  Change the "version" and "name" of the stable entry to the new minor version, e.g.
+  "0.42" and "0.42 (stable)".
+  Add an entry for the previous minor version pointing to its latest patch, e.g. with
+  "version" and "name" "0.41" and "url" "https://kikuchipy.org/en/v0.41.2/".
+  For a patch release of the stable version, no changes are needed, since the stable
+  entry points to "https://kikuchipy.org/en/stable/".
+  All versions of the documentation read this list from the ``latest`` documentation,
+  so the changes are visible once ``main`` is merged onto ``develop`` after the release.
+
 - Ensure all contributors are included and sorted correctly by reviewing the contributor
   list ``__credits__`` in ``kikuchipy/__init__.py``.
   Do the same for the Zenodo contributors file ``.zenodo.json``.
@@ -77,6 +89,9 @@ Post-release action
 
 - Monitor the `documentation build <https://readthedocs.org/projects/kikuchipy/builds>`__
   to ensure that the new stable documentation is successfully built from the release.
+  If a patch release was made, on a successful build, hide (don't deactivate) the
+  documentation version for the previous release for that minor version (say, hide
+  v0.14.0 if v0.14.1 was released).
 
 - Ensure that `Zenodo <https://doi.org/10.5281/zenodo.3597646>`__ displays the new
   release.

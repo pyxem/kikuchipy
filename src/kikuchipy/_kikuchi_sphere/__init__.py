@@ -17,17 +17,4 @@
 # along with kikuchipy. If not, see <http://www.gnu.org/licenses/>.
 #
 
-"""Utilities for handling compatibility with HyperSpy."""
-
-from packaging.version import Version
-
-from kikuchipy._constants import dependency_version
-
-if dependency_version["hyperspy"] >= Version("2.4.0"):
-    from hyperspy.learn import LearningResults
-else:
-    from hyperspy.learn.mva import LearningResults
-
-__all__ = [
-    "LearningResults",
-]
+"""Tools for working with diffraction on the sphere."""

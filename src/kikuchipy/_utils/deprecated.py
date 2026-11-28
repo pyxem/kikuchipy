@@ -24,7 +24,7 @@ import inspect
 from typing import Any, Callable
 import warnings
 
-from kikuchipy._constants import VisibleDeprecationWarning
+import numpy as np
 
 
 class deprecated:
@@ -86,12 +86,14 @@ class deprecated:
         @functools.wraps(func)
         def wrapped(*args, **kwargs) -> Callable:
             warnings.simplefilter(
-                action="always", category=VisibleDeprecationWarning, append=True
+                action="always",
+                category=np.exceptions.VisibleDeprecationWarning,
+                append=True,
             )
             func_code = func.__code__
             warnings.warn_explicit(
                 message=msg,
-                category=VisibleDeprecationWarning,
+                category=np.exceptions.VisibleDeprecationWarning,
                 filename=func_code.co_filename,
                 lineno=func_code.co_firstlineno + 1,
             )
@@ -132,9 +134,24 @@ class deprecated_argument:
         self.alternative = alternative
 
     def __call__(self, func: Callable) -> Callable:
+        signature = inspect.signature(func)
+
         @functools.wraps(func)
         def wrapped(*args, **kwargs):
-            if self.name in kwargs.keys():
+            # Check keyword arguments first, since an argument passed
+            # via **kwargs is not a named parameter in the signature
+            is_used = self.name in kwargs.keys()
+            if not is_used:
+                # Check positional arguments
+                try:
+                    bound = signature.bind_partial(*args, **kwargs)
+                except TypeError:
+                    # Let the function raise an error on invalid input
+                    pass
+                else:
+                    is_used = self.name in bound.arguments
+
+            if is_used:
                 msg = (
                     f"Parameter `{self.name}` is deprecated and will be removed in "
                     f"version {self.removal}. To avoid this warning, please do not use "
@@ -144,12 +161,12 @@ class deprecated_argument:
                     msg += f"Use `{self.alternative}` instead. "
                 msg += f"See the documentation of `{func.__name__}()` for more details."
                 warnings.simplefilter(
-                    action="always", category=VisibleDeprecationWarning
+                    action="always", category=np.exceptions.VisibleDeprecationWarning
                 )
                 func_code = func.__code__
                 warnings.warn_explicit(
                     message=msg,
-                    category=VisibleDeprecationWarning,
+                    category=np.exceptions.VisibleDeprecationWarning,
                     filename=func_code.co_filename,
                     lineno=func_code.co_firstlineno + 1,
                 )

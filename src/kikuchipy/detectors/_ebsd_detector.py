@@ -39,19 +39,24 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, overload
 import warnings
 
+import dask.array as da
 from diffsims.crystallography import ReciprocalLatticeVector
-import numba as nb
+import hyperspy.api as hs
 import numpy as np
 import orix.crystal_map as ocm
 import orix.quaternion as oqu
 from typing_extensions import Self, get_args
 
 from kikuchipy._constants import dependency_version
-from kikuchipy._utils.deprecated import VisibleDeprecationWarning
+from kikuchipy._kikuchi_sphere._gnomonic_to_stereo import _project_gnomonic_to_stereo
 from kikuchipy.detectors._convert_detector_coordinates import (
     convert_gnomonic_to_pixel_coords,
     convert_pixel_to_gnomonic_coords,
     parse_coordinate_format,
+)
+from kikuchipy.detectors._detector_angles import (
+    _detector_euler_from_angles,
+    _sample_to_detector_matrix,
 )
 from kikuchipy.indexing._hough_indexing import _get_indexer_from_detector
 
@@ -63,6 +68,8 @@ PROJECTION_CENTER_PLOT_MODES = Literal["map", "scatter", "3d"]
 if TYPE_CHECKING:  # pragma: no cover
     import matplotlib.axes as maxes
     import matplotlib.figure as mfigure
+
+    from kikuchipy.signals.ebsd_master_pattern import EBSDMasterPattern
 
     if dependency_version["pyebsdindex"] is not None:
         from pyebsdindex.ebsd_index import EBSDIndexer
@@ -89,64 +96,6 @@ PC_CONVENTIONS_ALIASES: dict[PC_CONVENTIONS_SINGLE, list[PC_CONVENTIONS]] = {
     "oxford": ["oxford", "aztec"],
     "emsoft": ["emsoft", "emsoft4", "emsoft5"],
 }
-
-
-@nb.njit(
-    "float64[:, :](float64, float64, float64, float64)",
-    cache=True,
-    fastmath=True,
-    nogil=True,
-)
-def _sample_to_detector_matrix(
-    sigma: float, theta: float, omega: float, gamma: float
-) -> np.ndarray:
-    """Return the passive sample-to-detector rotation matrix.
-
-    Rows of the returned matrix are the detector basis vectors
-    (X_d, Y_d, Z_d) expressed in sample-frame coordinates, so that
-    ``M @ v_sample = v_det`` for column vectors.
-    """
-    # Rows are detector (X_d, Y_d, Z_d) in sample coordinates
-    basis = np.array(
-        [
-            [0, 1, 0],
-            [0, 0, 1],
-            [1, 0, 0],
-        ],
-        dtype=np.float64,
-    )
-
-    # Sample tilt, detector tilt, azimuthal, twist
-    angles = np.array((-sigma, theta, -omega, -gamma), dtype=np.float64)
-
-    for i, angle in zip([0, 0, 1, 2], angles):
-        ux = basis[i, 0]
-        uy = basis[i, 1]
-        uz = basis[i, 2]
-        norm = np.sqrt(ux * ux + uy * uy + uz * uz)
-        ux /= norm
-        uy /= norm
-        uz /= norm
-
-        c = np.cos(angle)
-        s = np.sin(angle)
-        one_minus_c = 1.0 - c
-
-        for j in range(3):
-            vx = basis[j, 0]
-            vy = basis[j, 1]
-            vz = basis[j, 2]
-
-            dot = ux * vx + uy * vy + uz * vz
-            cx = uy * vz - uz * vy
-            cy = uz * vx - ux * vz
-            cz = ux * vy - uy * vx
-
-            basis[j, 0] = vx * c + cx * s + ux * dot * one_minus_c
-            basis[j, 1] = vy * c + cy * s + uy * dot * one_minus_c
-            basis[j, 2] = vz * c + cz * s + uz * dot * one_minus_c
-
-    return basis
 
 
 class EBSDDetector:
@@ -215,6 +164,13 @@ class EBSDDetector:
     towards the sample. Pattern width and height in pixels are here
     given as :math:`N_x` and :math:`N_y`, respectively (possibly
     binned). PCs are stored and used internally in Bruker's convention.
+
+    The detector orientation is given by the *tilt*, *azimuthal*, and
+    *twist* angles, applied as intrinsic rotations in this order: tilt
+    :math:`\theta` about the detector horizontal :math:`X_d`, azimuthal
+    :math:`\omega` about the tilted detector vertical :math:`Y_d`, and
+    twist :math:`\gamma` about the resulting detector normal
+    :math:`Z_d`.
 
     The Bruker PC coordinates :math:`(x_B^*, y_B^*, z_B^*)` are defined
     in fractions of :math:`N_x`, :math:`N_y`, and :math:`N_y`,
@@ -312,7 +268,7 @@ class EBSDDetector:
                     "Passing None is deprecated and will give an error in version "
                     "0.14. Pass the default value 'bruker' to avoid this warning."
                 ),
-                category=VisibleDeprecationWarning,
+                category=np.exceptions.VisibleDeprecationWarning,
             )
             convention = "bruker"
         self._set_pc_in_bruker_convention(convention)
@@ -355,6 +311,9 @@ class EBSDDetector:
         :math:`0^{\circ}`, the tilt axis is the microscope X,
         :math:`X_m`, and thus coincident with the sample tilt axis.
 
+        The tilt is applied before the :attr:`azimuthal` and
+        :attr:`twist` angles.
+
         Parameters
         ----------
         value : float
@@ -382,6 +341,9 @@ class EBSDDetector:
         If the :attr:`tilt` angle is :math:`0^{\circ}`, the tilt axis
         coincides with the microscope Z, :math:`Z_m`.
 
+        The azimuthal angle is applied after the :attr:`tilt`, about the
+        tilted :math:`Y_d`, and before the :attr:`twist`.
+
         Parameters
         ----------
         value : float
@@ -407,6 +369,9 @@ class EBSDDetector:
         counter-clockwise about the projection center (assuming all
         other defaults).
 
+        The twist is applied after the :attr:`tilt` and
+        :attr:`azimuthal` angles.
+
         Parameters
         ----------
         value : float
@@ -425,14 +390,20 @@ class EBSDDetector:
 
     @property
     def euler(self) -> np.ndarray:
-        r"""Return the detector Euler angles in the Bunge convention
-        (ZXZ) in degrees.
+        r"""Return the Euler angles of the detector orientation relative
+        to the microscope in the Bunge convention (ZXZ) in degrees.
 
-        The Euler angles are given by the :attr:`azimuthal`,
-        :attr:`tilt`, and the :attr:`twist`,
-        :math:`(-\omega, 90^{\circ} + \theta, -\gamma)`.
+        The orientation is the one used in :attr:`sample_to_detector`,
+        and is independent of the :attr:`sample_tilt`. When either the
+        :attr:`tilt` :math:`\theta` or the :attr:`azimuthal`
+        :math:`\omega` is :math:`0^{\circ}`, the Euler angles are
+        :math:`(-\omega, 90^{\circ} + \theta, -\gamma)`, where
+        :math:`\gamma` is the :attr:`twist`.
+
+        The first and third angles are in the range
+        :math:`(-180^{\circ}, 180^{\circ}]`.
         """
-        return np.array([-self.azimuthal, 90.0 + self.tilt, -self.twist], dtype=float)
+        return _detector_euler_from_angles(self.tilt, self.azimuthal, self.twist)
 
     # ----------------- Projection center properties ----------------- #
 
@@ -734,7 +705,7 @@ class EBSDDetector:
         The calculation of gnomonic coordinates is based on the
         supplementary material to :cite:`britton2016tutorial`.
         """
-        return -self.aspect_ratio * (self.pcx / self.pcz)
+        return self.gnomonic_bounds[..., 0]
 
     @property
     def x_max(self) -> np.ndarray | float:
@@ -743,7 +714,7 @@ class EBSDDetector:
         The calculation of gnomonic coordinates is based on the
         supplementary material to :cite:`britton2016tutorial`.
         """
-        return self.aspect_ratio * (1 - self.pcx) / self.pcz
+        return self.gnomonic_bounds[..., 1]
 
     @property
     def x_range(self) -> np.ndarray:
@@ -752,7 +723,7 @@ class EBSDDetector:
         The calculation of gnomonic coordinates is based on the
         supplementary material to :cite:`britton2016tutorial`.
         """
-        return np.dstack((self.x_min, self.x_max)).reshape(self.navigation_shape + (2,))
+        return self.gnomonic_bounds[..., :2]
 
     @property
     def y_min(self) -> np.ndarray | float:
@@ -761,7 +732,7 @@ class EBSDDetector:
         The calculation of gnomonic coordinates is based on the
         supplementary material to :cite:`britton2016tutorial`.
         """
-        return -(1 - self.pcy) / self.pcz
+        return self.gnomonic_bounds[..., 2]
 
     @property
     def y_max(self) -> np.ndarray | float:
@@ -770,7 +741,7 @@ class EBSDDetector:
         The calculation of gnomonic coordinates is based on the
         supplementary material to :cite:`britton2016tutorial`.
         """
-        return self.pcy / self.pcz
+        return self.gnomonic_bounds[..., 3]
 
     @property
     def y_range(self) -> np.ndarray:
@@ -779,7 +750,7 @@ class EBSDDetector:
         The calculation of gnomonic coordinates is based on the
         supplementary material to :cite:`britton2016tutorial`.
         """
-        return np.dstack((self.y_min, self.y_max)).reshape(self.navigation_shape + (2,))
+        return self.gnomonic_bounds[..., 2:]
 
     @property
     def x_scale(self) -> np.ndarray:
@@ -815,7 +786,7 @@ class EBSDDetector:
         The calculation of gnomonic coordinates is based on the
         supplementary material to :cite:`britton2016tutorial`.
         """
-        return np.concatenate((self.x_range, self.y_range), axis=-1)
+        return get_gnomonic_bounds(self.nrows, self.ncols, self.pcx, self.pcy, self.pcz)
 
     @property
     def r_max(self) -> np.ndarray:
@@ -982,6 +953,157 @@ class EBSDDetector:
             pos,
         )
         return coords_out
+
+    def to_stereo(
+        self,
+        pattern: np.ndarray | da.Array,
+        orientation: oqu.Orientation | oqu.Rotation | oqu.Quaternion,
+        size: int = 1_001,
+        symmetrize: bool = False,
+        exclude_outside_equator: bool = True,
+        show_progressbar: bool | None = None,
+    ) -> EBSDMasterPattern:
+        """Return one or more patterns on this detector projected onto
+        the sphere, as a master pattern in the stereographic projection.
+
+        The intensity in each pixel is the mean over all patterns (and
+        symmetrically equivalent orientations, if *symmetrize* is True)
+        which contribute to that pixel.
+
+        Parameters
+        ----------
+        pattern
+            One or more patterns of any navigation shape, with the
+            detector :attr:`shape` as the last two dimensions. If a Dask
+            array, chunks are computed one at a time.
+        orientation
+            Orientation(s) of the crystal for each pattern, transforming
+            vectors from the sample to the crystal. Must be of the same
+            size as the number of patterns. Must be an orientation with
+            a valid symmetry if *symmetrize* is True.
+        size
+            Side length of the square stereographic grid. Minimum of 2.
+            Default is 1001.
+        symmetrize
+            Whether to project each pattern also for all proper
+            symmetrically equivalent orientations. Default is False.
+        exclude_outside_equator
+            Whether to set intensities outside the equator to NaN.
+            Default is True. If False, these pixels get intensities from
+            the opposite hemisphere.
+        show_progressbar
+            Whether to show a progressbar. If not given, the value of
+            :obj:`hyperspy.api.preferences.General.show_progressbar`
+            is used.
+
+        Returns
+        -------
+        master_pattern
+            Master pattern in the stereographic projection with both
+            hemispheres, of shape (2, *size*, *size*) and 64-bit floating
+            point data type. Pixels without contributions are NaN. If
+            *orientation* is an orientation, the phase's point group is
+            set to its symmetry.
+
+        Raises
+        ------
+        TypeError
+            If *pattern* is not a NumPy or Dask array, or if
+            *orientation* is not an orientation when *symmetrize* is
+            True.
+        ValueError
+            If the pattern shape does not match the detector shape, if
+            the number of orientations or PCs does not match the number
+            of patterns, or if *size* is less than 2.
+
+        See Also
+        --------
+        kikuchipy.signals.EBSDMasterPattern.get_patterns
+        """
+        # Avoid circular import
+        from kikuchipy.signals.ebsd_master_pattern import EBSDMasterPattern
+
+        # Validate input pattern(s)
+        if not isinstance(pattern, (np.ndarray, da.Array)):
+            raise TypeError(
+                f"Pattern must be a NumPy or Dask array, not {type(pattern)}"
+            )
+        if pattern.ndim < 2 or pattern.shape[-2:] != self.shape:
+            raise ValueError(
+                f"Pattern shape {pattern.shape} must end with the detector shape "
+                f"{self.shape}"
+            )
+        patterns = pattern.reshape((-1,) + self.shape)
+        n_patterns = patterns.shape[0]
+
+        if self.navigation_size not in (1, n_patterns):
+            raise ValueError(
+                f"Detector must have either one PC or as many PCs as there are patterns"
+                f" {n_patterns}, but has {self.navigation_size}"
+            )
+
+        # Validate input orientation(s)
+        if symmetrize and not isinstance(orientation, oqu.Orientation):
+            raise TypeError(
+                "Orientation must be an orix Orientation when symmetrize=True"
+            )
+        if not isinstance(orientation, oqu.Quaternion):
+            raise TypeError(
+                "Orientation must be an orix Orientation, Rotation, or Quaternion, not "
+                f"{type(orientation)}"
+            )
+        if orientation.size != n_patterns:
+            raise ValueError(
+                f"Number of orientations {orientation.size} must match the number of "
+                f"patterns {n_patterns}"
+            )
+        if isinstance(orientation, oqu.Orientation):
+            rot_s2c = orientation.flatten()  # Crystal <- sample
+            phase = ocm.Phase(point_group=orientation.symmetry)
+        else:
+            rot_s2c = oqu.Rotation(orientation).flatten()
+            phase = ocm.Phase()
+
+        if size < 2:
+            raise ValueError(f"Size must be at least 2, not {size}")
+
+        if show_progressbar is None:
+            show_progressbar = hs.preferences.General.show_progressbar
+
+        sphere = _project_gnomonic_to_stereo(
+            detector=self,
+            pattern=patterns,
+            mat_s2c=rot_s2c,
+            size=size,
+            symmetrize=symmetrize,
+            exclude_outside_equator=exclude_outside_equator,
+            show_progressbar=show_progressbar,
+        )
+
+        names = ["hemisphere", "height", "width"]
+        units = ["", "px", "px"]
+        offsets = [0, -size // 2, -size // 2]
+        axes = []
+        for i in range(3):
+            axis = {
+                "size": sphere.shape[i],
+                "index_in_array": i,
+                "name": names[i],
+                "scale": 1,
+                "offset": offsets[i],
+                "units": units[i],
+            }
+            axes.append(axis)
+
+        master_pattern = EBSDMasterPattern(
+            sphere,
+            axes=axes,
+            phase=phase,
+            projection="stereographic",
+            hemisphere="both",
+        )
+
+        return master_pattern
 
     def crop(self, extent: tuple[int, int, int, int] | list[int]) -> Self:
         """Return a new detector with its :attr:`shape` cropped and
@@ -2282,6 +2404,30 @@ class EBSDDetector:
         else:
             return self.pc
 
+    def _get_gnomonic_parameters(self) -> np.ndarray:
+        """Return the parameters needed to map gnomonic coordinates to
+        fractional detector pixel coordinates for each PC.
+
+        Parameters
+        ----------
+        detector
+            EBSD detector with one or more PCs.
+
+        Returns
+        -------
+        params
+            Array of shape (n_pcs, 4) with the left gnomonic bound, the
+            top gnomonic bound, and the horizontal and vertical
+            gnomonic-to-pixel scale factors (gnomonic units per pixel).
+        """
+        gn = self.gnomonic_bounds.reshape(-1, 4)  # [x0, x1, y0, y1]
+        params = np.zeros((gn.shape[0], 4), dtype=np.float64)
+        params[:, 0] = gn[:, 0]
+        params[:, 1] = gn[:, 3]
+        params[:, 2] = (gn[:, 1] - gn[:, 0]) / self.ncols
+        params[:, 3] = (gn[:, 3] - gn[:, 2]) / self.nrows
+        return params
+
     @staticmethod
     def _parse_valid_shape_or_raise(value: tuple[int, int]) -> tuple[int, int]:
         if (
@@ -2405,3 +2551,47 @@ class EBSDDetector:
         raise TypeError(
             "Sample position must be None, an integer, or a tuple with length 1 or 2"
         )
+
+
+def get_gnomonic_bounds(
+    nrows: int,
+    ncols: int,
+    pcx: float | np.ndarray,
+    pcy: float | np.ndarray,
+    pcz: float | np.ndarray,
+) -> np.ndarray:
+    """Return the gnomonic bounds for one or more projection centers
+    (PCs).
+
+    The calculation of gnomonic coordinates is based on the
+    supplementary material to :cite:`britton2016tutorial`.
+
+    Parameters
+    ----------
+    nrows
+        Number of rows on the EBSD pattern.
+    ncols
+        Number of columns on the EBSD pattern.
+    pcx
+        The x-coordinate(s) of the pattern centre.
+    pcy
+        The y-coordinate(s) of the pattern centre, of the same shape as
+        *pcx*.
+    pcz
+        The z-coordinate(s) of the pattern centre, of the same shape as
+        *pcx*.
+
+    Returns
+    -------
+    gnomonic_bounds
+        Array of the gnomonic bounds [x_min, x_max, y_min, y_max] in the
+        last axis, of shape (4,) for a single PC or the shape of *pcx*
+        + (4,) otherwise.
+    """
+    aspect_ratio = ncols / nrows
+    x_min = -aspect_ratio * (pcx / pcz)
+    x_max = aspect_ratio * (1 - pcx) / pcz
+    y_min = -(1 - pcy) / pcz
+    y_max = pcy / pcz
+    gnomonic_bounds = np.stack([x_min, x_max, y_min, y_max], axis=-1)
+    return gnomonic_bounds

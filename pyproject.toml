@@ -45,17 +45,17 @@ keywords=[
     "dictionary indexing",
 ]
 dependencies = [
-    "dask[array]      >= 2021.8.1",
+    "dask[array]      >= 2024.12.0",
     "diffpy.structure >= 3",
     "diffsims         >= 0.5.2",
-    "hyperspy         >= 2.2",
+    "hyperspy         >= 2.5",
     "h5py             >= 2.10",
     "imageio",
     "lazy_loader",
     "matplotlib       >= 3.6",
-    "numba            >= 0.57",
-    "numpy            >= 1.23.0",
-    "orix             >= 0.12.1",
+    "numba            >= 0.58",
+    "numpy            >= 1.25.0",
+    "orix             >= 0.15.0",
     "packaging",
     "pyyaml",
     "rosettasciio     >= 0.3.0",
@@ -69,6 +69,7 @@ dependencies = [
 
 [project.optional-dependencies]
 all = [
+    "bayesian-optimization >= 3.0",
     "ebsdsim     >= 0.1.4",
     "ipywidgets",
     "IPython",
@@ -80,6 +81,7 @@ all = [
     "pyvista",
 ]
 doc = [
+    "bayesian-optimization        >= 3.0",
     "ebsdsim                      >= 0.1.4",
     "ipywidgets",
     "IPython",
@@ -126,12 +128,14 @@ dev = [
 [project.entry-points."hyperspy.extensions"]
 kikuchipy = "kikuchipy"
 
+# https://packaging.python.org/en/latest/specifications/well-known-project-urls
 [project.urls]
+"Bug Reports" = "https://github.com/pyxem/kikuchipy/issues"
+Source = "https://github.com/pyxem/kikuchipy"
 Documentation = "https://kikuchipy.org"
-Download = "https://pypi.python.org/pypi/kikuchipy"
-"Bug Tracker" = "https://github.com/pyxem/kikuchipy/issues"
-"Source Code" = "https://github.com/pyxem/kikuchipy"
 Changelog = "https://kikuchipy.org/en/stable/changelog.html"
+Download = "https://pypi.python.org/pypi/kikuchipy"
+Conda-forge = "https://anaconda.org/conda-forge/kikuchipy"
 
 # ------------------------------- Tool ------------------------------- #
 
@@ -166,6 +170,9 @@ addopts = [
     # Skip benchmarks, enable with --benchmark-enable or --benchmark-only
     # https://pytest-benchmark.readthedocs.io/en/stable/usage.html#commandline-options
     "--benchmark-skip",
+    # ---------------------------- Ignore ---------------------------- #
+    # Some ignores may also be needed in codecov.yml ignore section
+    #
     # Documentation scripts
     "--ignore=doc/_static/image/doc_reference_frames.py",
     # Examples

@@ -17,16 +17,13 @@
 # along with kikuchipy. If not, see <http://www.gnu.org/licenses/>.
 #
 
-import importlib
 import logging
+import re
 
-from dask import __version__ as dv
 import dask.array as da
 import hyperspy.api as hs
 import matplotlib.pyplot as plt
-from numba import __version__ as nbv
 import numpy as np
-from packaging.version import Version
 import pytest
 from scipy.ndimage import correlate
 from skimage.exposure import rescale_intensity
@@ -1698,6 +1695,7 @@ class TestAverageNeighbourPatternsEBSD:
 
 
 class TestAverageNonLocalNeighbourPatternsEBSD:
+    # fmt: off
     @pytest.mark.parametrize(
         "window, window_shape, sigma, lamda, lazy, answer, kwargs",
         [
@@ -1709,87 +1707,12 @@ class TestAverageNonLocalNeighbourPatternsEBSD:
                 False,
                 np.array(
                     [
-                        182,
-                        218,
-                        182,
-                        255,
-                        218,
-                        182,
-                        218,
-                        36,
-                        0,
-                        255,
-                        198,
-                        226,
-                        198,
-                        0,
-                        226,
-                        226,
-                        198,
-                        169,
-                        0,
-                        84,
-                        84,
-                        141,
-                        56,
-                        255,
-                        84,
-                        84,
-                        255,
-                        254,
-                        0,
-                        218,
-                        182,
-                        109,
-                        254,
-                        255,
-                        35,
-                        35,
-                        113,
-                        0,
-                        255,
-                        0,
-                        28,
-                        0,
-                        56,
-                        56,
-                        141,
-                        255,
-                        191,
-                        0,
-                        127,
-                        223,
-                        223,
-                        223,
-                        191,
-                        0,
-                        170,
-                        42,
-                        255,
-                        127,
-                        169,
-                        0,
-                        42,
-                        42,
-                        0,
-                        141,
-                        255,
-                        226,
-                        113,
-                        170,
-                        0,
-                        56,
-                        255,
-                        56,
-                        255,
-                        72,
-                        36,
-                        145,
-                        109,
-                        145,
-                        0,
-                        109,
-                        254,
+                        182, 218, 182, 255, 218, 182, 218, 36, 0, 255, 198, 226, 198, 0,
+                        226, 226, 198, 169, 0, 84, 84, 141, 56, 255, 84, 84, 255, 254,
+                        0, 218, 182, 109, 254, 255, 35, 35, 113, 0, 255, 0, 28, 0, 56,
+                        56, 141, 255, 191, 0, 127, 223, 223, 223, 191, 0, 170, 42, 255,
+                        127, 169, 0, 42, 42, 0, 141, 255, 226, 113, 170, 0, 56, 255, 56,
+                        255, 72, 36, 145, 109, 145, 0, 109, 254,
                     ]
                 ),
                 None,
@@ -1802,87 +1725,12 @@ class TestAverageNonLocalNeighbourPatternsEBSD:
                 False,
                 np.array(
                     [
-                        197,
-                        219,
-                        190,
-                        255,
-                        172,
-                        190,
-                        226,
-                        42,
-                        0,
-                        211,
-                        192,
-                        208,
-                        217,
-                        0,
-                        255,
-                        218,
-                        142,
-                        152,
-                        0,
-                        77,
-                        82,
-                        135,
-                        19,
-                        255,
-                        82,
-                        77,
-                        246,
-                        244,
-                        105,
-                        219,
-                        225,
-                        107,
-                        233,
-                        254,
-                        26,
-                        0,
-                        115,
-                        0,
-                        255,
-                        14,
-                        18,
-                        27,
-                        68,
-                        50,
-                        143,
-                        254,
-                        187,
-                        0,
-                        127,
-                        184,
-                        236,
-                        224,
-                        187,
-                        2,
-                        155,
-                        23,
-                        255,
-                        91,
-                        128,
-                        0,
-                        46,
-                        40,
-                        31,
-                        144,
-                        254,
-                        224,
-                        112,
-                        170,
-                        0,
-                        55,
-                        255,
-                        55,
-                        255,
-                        72,
-                        0,
-                        121,
-                        113,
-                        144,
-                        14,
-                        107,
-                        192,
+                        197, 219, 190, 255, 172, 190, 226, 42, 0, 211, 192, 208, 217, 0,
+                        255, 218, 142, 152, 0, 77, 82, 135, 19, 255, 82, 77, 246, 244,
+                        105, 219, 225, 107, 233, 254, 26, 0, 115, 0, 255, 14, 18, 27,
+                        68, 50, 143, 254, 187, 0, 127, 184, 236, 224, 187, 2, 155, 23,
+                        255, 91, 128, 0, 46, 40, 31, 144, 254, 224, 112, 170, 0, 55,
+                        255, 55, 255, 72, 0, 121, 113, 144, 14, 107, 192,
                     ]
                 ),
                 None,
@@ -1895,93 +1743,19 @@ class TestAverageNonLocalNeighbourPatternsEBSD:
                 True,
                 np.array(
                     [
-                        218,
-                        174,
-                        206,
-                        255,
-                        190,
-                        216,
-                        246,
-                        32,
-                        0,
-                        254,
-                        205,
-                        232,
-                        212,
-                        0,
-                        243,
-                        234,
-                        190,
-                        170,
-                        0,
-                        82,
-                        83,
-                        139,
-                        45,
-                        255,
-                        84,
-                        82,
-                        251,
-                        241,
-                        56,
-                        213,
-                        212,
-                        141,
-                        240,
-                        255,
-                        13,
-                        0,
-                        115,
-                        0,
-                        255,
-                        1,
-                        27,
-                        2,
-                        58,
-                        56,
-                        140,
-                        255,
-                        186,
-                        0,
-                        128,
-                        218,
-                        221,
-                        214,
-                        187,
-                        9,
-                        170,
-                        42,
-                        255,
-                        127,
-                        169,
-                        0,
-                        42,
-                        42,
-                        0,
-                        141,
-                        254,
-                        226,
-                        113,
-                        169,
-                        0,
-                        56,
-                        255,
-                        56,
-                        255,
-                        71,
-                        28,
-                        141,
-                        108,
-                        145,
-                        0,
-                        107,
-                        245,
+                        218, 174, 206, 255, 190, 216, 246, 32, 0, 254, 205, 232, 212,
+                        0, 243, 234, 190, 170, 0, 82, 83, 139, 45, 255, 84, 82, 251,
+                        241, 56, 213, 212, 141, 240, 255, 13, 0, 115, 0, 255, 1, 27, 2,
+                        58, 56, 140, 255, 186, 0, 128, 218, 221, 214, 187, 9, 170, 42,
+                        255, 127, 169, 0, 42, 42, 0, 141, 254, 226, 113, 169, 0, 56,
+                        255, 56, 255, 71, 28, 141, 108, 145, 0, 107, 245,
                     ]
                 ),
                 {"std": 0.03},  # standard deviation
             ),
         ],
     )
+    # fmt: on
     def test_average_non_local_neighbour_patterns(
         self,
         dummy_signal,
@@ -2135,12 +1909,7 @@ class TestAverageNonLocalNeighbourPatternsEBSD:
         assert isinstance(s4, kp.signals.EBSD)
 
 
-@pytest.mark.skipif(
-    importlib.util.find_spec("pyebsdindex") is None
-    or Version(nbv) < Version("0.58.0")
-    or Version(dv) < Version("2024.12.0"),
-    reason="Requires pyebsdindex, Numba > 0.57 and Dask > 2024.11",
-)
+@pytest.mark.skipif_pyebsdindex_not_installed
 class TestAverageNonLocalPatternsEBSDAndPyEBSDIndexNLPAR:
     def test_average_non_local_patterns_pyebsdindex_nlpar(self):
         from pyebsdindex.nlpar import NLPAR
@@ -2242,6 +2011,66 @@ class TestDecomposition:
         assert isinstance(lazy_signal, kp.signals.LazyEBSD)
 
     @pytest.mark.parametrize(
+        "components, mean_intensity",
+        [(None, 4.5185), (3, 4.5143), ([0, 1, 3], 4.5037)],
+    )
+    def test_get_decomposition_model(self, dummy_signal, components, mean_intensity):
+        dummy_signal.change_dtype(np.float32)
+        dummy_signal.decomposition()
+        factors = dummy_signal.learning_results.factors
+        loadings = dummy_signal.learning_results.loadings
+
+        model_signal = dummy_signal.get_decomposition_model(components)
+        assert isinstance(model_signal, kp.signals.EBSD)
+        assert model_signal.data.shape == dummy_signal.data.shape
+        assert model_signal.data.dtype == np.float32
+        assert np.allclose(model_signal.data.mean(), mean_intensity, atol=1e-3)
+        assert (
+            model_signal.detector.navigation_shape
+            == dummy_signal.detector.navigation_shape
+        )
+
+        # Learning results are not modified
+        assert dummy_signal.learning_results.factors is factors
+        assert dummy_signal.learning_results.loadings is loadings
+
+    def test_get_decomposition_model_lazy_output(self, dummy_signal):
+        dummy_signal.change_dtype(np.float32)
+        dummy_signal.decomposition()
+
+        model_signal = dummy_signal.get_decomposition_model(3)
+        model_signal_lazy = dummy_signal.get_decomposition_model(3, lazy_output=True)
+        assert isinstance(model_signal_lazy, kp.signals.LazyEBSD)
+        model_signal_lazy.compute()
+        assert np.allclose(model_signal_lazy.data, model_signal.data)
+
+    @pytest.mark.parametrize(
+        "components, mean_intensity",
+        [(None, 117.7), (3, 119.2), ([0, 1, 3], 110.2)],
+    )
+    def test_get_decomposition_model_lazy(
+        self, dummy_signal, components, mean_intensity
+    ):
+        lazy_signal = dummy_signal.as_lazy()
+        lazy_signal.change_dtype(np.float32)
+        lazy_signal.decomposition(algorithm="PCA", output_dimension=9)
+        assert isinstance(lazy_signal, kp.signals.LazyEBSD)
+
+        model_signal = lazy_signal.get_decomposition_model(components)
+        assert isinstance(model_signal, kp.signals.LazyEBSD)
+        assert model_signal.data.shape == lazy_signal.data.shape
+
+        # Check image intensities after rescaling to 8-bit unsigned int
+        model_signal.rescale_intensity(relative=True, dtype_out=np.uint8)
+        model_mean = model_signal.data.mean().compute()
+        np.testing.assert_allclose(model_mean, mean_intensity, atol=0.1)
+
+        model_signal2 = lazy_signal.get_decomposition_model(
+            components, lazy_output=False
+        )
+        assert isinstance(model_signal2, kp.signals.EBSD)
+
+    @pytest.mark.parametrize(
         "components, dtype_out, mean_intensity",
         [
             (None, np.float16, 4.520),
@@ -2250,59 +2079,44 @@ class TestDecomposition:
             ([0, 1, 3], np.float16, 4.504),
         ],
     )
-    def test_get_decomposition_model(
+    def test_get_decomposition_model_dtype_out_deprecated(
         self, dummy_signal, components, dtype_out, mean_intensity
     ):
-        # Decomposition
         dummy_signal.change_dtype(np.float32)
         dummy_signal.decomposition()
 
-        # Get decomposition model
-        model_signal = dummy_signal.get_decomposition_model(
-            components=components, dtype_out=dtype_out
-        )
+        msg = "Parameter `dtype_out` is deprecated and will be removed in version 0.17"
 
-        # Check data shape, signal class and image intensities in model
-        # signal
-        assert model_signal.data.shape == dummy_signal.data.shape
+        # Passed as keyword
+        with pytest.warns(np.exceptions.VisibleDeprecationWarning, match=msg):
+            model_signal = dummy_signal.get_decomposition_model(
+                components, dtype_out=dtype_out
+            )
         assert isinstance(model_signal, kp.signals.EBSD)
+        assert model_signal.data.dtype == dtype_out
         assert np.allclose(model_signal.data.mean(), mean_intensity, atol=1e-3)
 
-    @pytest.mark.skipif(
-        Version(hs.__version__) <= Version("2.4.0"),
-        reason="Requires HyperSpy > 2.4.0",
-    )
-    @pytest.mark.parametrize(
-        "components, mean_intensity",
-        [(None, 117.7), (3, 119.2), ([0, 1, 3], 110.2)],
-    )
-    def test_get_decomposition_model_lazy(
-        self, dummy_signal, components, mean_intensity
-    ):
-        # Decomposition
+        # Passed as positional argument, returning a lazy signal
+        with pytest.warns(np.exceptions.VisibleDeprecationWarning, match=msg):
+            model_signal2 = dummy_signal.get_decomposition_model(
+                components, dtype_out, lazy_output=True
+            )
+        assert isinstance(model_signal2, kp.signals.LazyEBSD)
+        assert model_signal2.data.dtype == dtype_out
+        model_signal2.compute()
+        assert np.allclose(model_signal2.data, model_signal.data)
+
+    def test_get_decomposition_model_dtype_out_lazy_deprecated(self, dummy_signal):
         lazy_signal = dummy_signal.as_lazy()
         lazy_signal.change_dtype(np.float32)
         lazy_signal.decomposition(algorithm="PCA", output_dimension=9)
 
-        # Signal type
-        assert isinstance(lazy_signal, kp.signals.LazyEBSD)
-
-        # Get decomposition model
-        model_signal = lazy_signal.get_decomposition_model(
-            components=components,
-            dtype_out=np.float32,
-        )
+        with pytest.warns(np.exceptions.VisibleDeprecationWarning):
+            model_signal = lazy_signal.get_decomposition_model(3, dtype_out=np.float32)
         assert isinstance(model_signal, kp.signals.LazyEBSD)
+        assert model_signal.data.dtype == np.float32
 
-        # Check data shape, signal class and image intensities in model
-        # signal after rescaling to 8 bit unsigned integer
-        assert model_signal.data.shape == lazy_signal.data.shape
-        assert isinstance(model_signal, kp.signals.LazyEBSD)
-        model_signal.rescale_intensity(relative=True, dtype_out=np.uint8)
-        model_mean = model_signal.data.mean().compute()
-        np.testing.assert_allclose(model_mean, mean_intensity, atol=0.1)
-
-    @pytest.mark.parametrize("components, mean_intensity", [(None, 132.1), (3, 122.9)])
+    @pytest.mark.parametrize("components, mean_intensity", [(None, 117.7), (3, 119.2)])
     def test_get_decomposition_model_write(
         self, dummy_signal, components, mean_intensity, tmp_path
     ):
@@ -2314,17 +2128,24 @@ class TestDecomposition:
         lazy_signal.decomposition(algorithm="PCA", output_dimension=9)
         lazy_signal.change_dtype(dtype_in)
 
-        with pytest.raises(AttributeError, match="Output directory has to be"):
-            lazy_signal.get_decomposition_model_write()
+        msg = "Function `get_decomposition_model_write()` is deprecated"
+        with pytest.warns(
+            np.exceptions.VisibleDeprecationWarning, match=re.escape(msg)
+        ):
+            with pytest.raises(AttributeError, match="Output directory has to be"):
+                lazy_signal.get_decomposition_model_write()
 
         # Current time stamp is added to output file name
-        lazy_signal.get_decomposition_model_write(dir_out=tmp_path)
+        with pytest.warns(np.exceptions.VisibleDeprecationWarning):
+            lazy_signal.get_decomposition_model_write(dir_out=tmp_path)
+        assert len(list(tmp_path.glob("model_*"))) == 1
 
         # Reload file to check...
         fname_out = "tests.h5"
-        lazy_signal.get_decomposition_model_write(
-            components=components, dir_out=tmp_path, fname_out=fname_out
-        )
+        with pytest.warns(np.exceptions.VisibleDeprecationWarning):
+            lazy_signal.get_decomposition_model_write(
+                components=components, dir_out=tmp_path, fname_out=fname_out
+            )
         s_reload = kp.load(tmp_path / fname_out)
 
         # ... data type, data shape and mean intensity
@@ -3054,6 +2875,10 @@ class TestSignal2DMethods:
         challenging to overwrite ``BaseSignal.change_dtype()`` in
         ``KikuchipySignal2D``, and the implementation may be unstable.
         """
+        # Set units recognized by pint, since HyperSpy < 2.4 fails to
+        # parse undefined units ("<undefined>") with some pint versions
+        for axis in dummy_signal.axes_manager.signal_axes:
+            axis.units = "um"
         s_fft = dummy_signal.fft()
         assert isinstance(s_fft, hs.signals.ComplexSignal2D)
         assert not hasattr(s_fft, "_xmap")
