@@ -1791,26 +1791,102 @@ class TestAverageNonLocalNeighbourPatternsEBSD:
                 1, signal_mask=np.ones((3, 3), dtype=bool)
             )
 
-    def test_lazy_chunking_and_threads(self):
-        """Result does not depend on chunking, and computing chunks in
-        parallel threads does not crash Numba.
+    @pytest.mark.parametrize(
+        "pass_sigma, lamda", [(True, 0.9), (False, 0.9), (False, None)]
+    )
+    def test_lazy_chunking_and_threads(self, pass_sigma, lamda):
+        """Result does not depend on chunking, also when sigma and lamda
+        are estimated, and computing chunks in parallel threads does not
+        crash Numba.
         """
         rng = np.random.default_rng(42)
         data = rng.integers(0, 255, (55, 75, 6, 6), dtype=np.uint8)
-        sigma = rng.uniform(5, 15, (55, 75))
+        # Saturated pixels in one chunk only
+        data[0, 0, 0] = 255
+        if pass_sigma:
+            sigma = rng.uniform(5, 15, (55, 75))
+        else:
+            sigma = None
 
+        # Only one chunk
         s = kp.signals.EBSD(data)
-        s2 = s.average_non_local_neighbour_patterns(sigma=sigma, inplace=False)
+        s2 = s.average_non_local_neighbour_patterns(
+            sigma=sigma, lamda=lamda, inplace=False
+        )
 
         # Some chunks are smaller than the search radius
         chunks = ((3, 3, 4, 3, 4, 3, 4, 3, 3, 4, 3, 4, 3, 4, 3, 4), (75,), (6,), (6,))
         s_lazy = kp.signals.LazyEBSD(da.from_array(data, chunks=chunks))
-        s_lazy.average_non_local_neighbour_patterns(sigma=sigma)
-        assert s_lazy.data.chunks == chunks
         with dask.config.set(scheduler="threads", num_workers=4):
+            s_lazy.average_non_local_neighbour_patterns(sigma=sigma, lamda=lamda)
+            assert s_lazy.data.chunks == chunks
             s_lazy.compute()
 
         assert np.array_equal(s_lazy.data, s2.data)
+
+    def test_estimate_sigma_and_distances(self):
+        """Sigma and distances estimated chunk by chunk are equal to
+        those from PyEBSDIndex for the whole scan at once.
+        """
+        from pyebsdindex.nlpar_cpu import NLPAR
+
+        from kikuchipy.pattern._nlpar import _estimate_sigma_and_distances
+
+        rng = np.random.default_rng(42)
+        data = rng.integers(0, 200, (12, 14, 8, 8), dtype=np.uint8)
+        # Saturated pixels in one chunk only
+        data[0, 0, 0] = 255
+        data[5, 9, 0, :4] = 230
+        signal_mask = np.zeros((8, 8), dtype=bool)
+        signal_mask[:, 0] = True
+
+        sigma, distances, _ = NLPAR.sigma_numba(
+            data.reshape(12 * 14, 64).astype(np.float32),
+            nn=1,
+            nrows=12,
+            ncols=14,
+            rowstartcount=np.array([0, 12]),
+            colstartcount=np.array([0, 14]),
+            indices=np.flatnonzero(~signal_mask).astype(np.int64),
+            saturation_protect=True,
+        )
+
+        dask_array = da.from_array(data, chunks=(4, 5, -1, -1))
+        sigma_and_distances = _estimate_sigma_and_distances(dask_array, signal_mask)
+        assert isinstance(sigma_and_distances, da.Array)
+        sigma_and_distances = sigma_and_distances.compute()
+        assert sigma_and_distances.shape == (12, 14, 10)
+
+        assert np.array_equal(sigma_and_distances[..., 0], sigma)
+        assert np.array_equal(sigma_and_distances[..., 1:], distances)
+
+    def test_lazy_sigma_estimation(self):
+        """Estimating sigma reads the patterns once to find the maximum
+        intensity, while averaging is deferred until computed.
+        """
+        n_reads = []
+
+        def count_reads(block):
+            n_reads.append(1)
+            return block
+
+        rng = np.random.default_rng(42)
+        data = rng.integers(0, 255, (20, 21, 6, 6), dtype=np.uint8)
+        dask_array = da.from_array(data, chunks=(10, 7, -1, -1))
+        n_chunks = dask_array.npartitions
+        # Pass meta so that Dask does not call the function to infer it
+        meta = np.array((), dtype=data.dtype)
+        s = kp.signals.LazyEBSD(dask_array.map_blocks(count_reads, meta=meta))
+
+        _ = s.average_non_local_neighbour_patterns(
+            sigma=np.ones((20, 21)), lamda=0.9, inplace=False, lazy_output=True
+        )
+        assert len(n_reads) == 0
+
+        _ = s.average_non_local_neighbour_patterns(
+            lamda=0.9, inplace=False, lazy_output=True
+        )
+        assert len(n_reads) == n_chunks
 
     def test_average_non_local_neighbour_patterns_inplace(self, dummy_signal):
         # Current signal is unaffected

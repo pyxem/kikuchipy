@@ -1147,7 +1147,7 @@ class EBSD(KikuchipySignal2D):
             Standard deviation of the noise of each pattern, of the same
             shape as the navigation shape. If not given, it is estimated
             from the difference between each pattern and its most
-            similar nearest neighbour.
+            similar nearest neighbour (see *Notes*).
         lamda
             Parameter controlling the averaging weight decay. Higher
             values give more averaging. If not given, an optimized value
@@ -1194,15 +1194,23 @@ class EBSD(KikuchipySignal2D):
         -----
         Requires PyEBSDIndex.
 
-        If *sigma* or *lamda* are not given, they are computed from all
-        patterns at once. For a lazy signal, all patterns are then
-        read into memory.
+        If *sigma* is not given, it is estimated chunk by chunk. Pixels
+        with an intensity of at least 99.61% of the maximum intensity of
+        all patterns are then excluded. This maximum is computed
+        immediately, also for a lazy signal.
+
+        If *lamda* is not given, sigma and the distances needed to
+        optimize lamda are computed immediately, also for a lazy
+        signal. Only ten values per pattern are kept in memory.
 
         The averaging is computed in parallel over patterns by Numba,
         one chunk at a time.
         """
         verify_dependency_or_raise("pyebsdindex", "Non-local pattern averaging")
-        from kikuchipy.pattern._nlpar import _estimate_sigma_nlpar, _optimise_lambda
+        from kikuchipy.pattern._nlpar import (
+            _estimate_sigma_and_distances,
+            _optimise_lambda,
+        )
 
         if lazy_output and inplace:
             raise ValueError("`lazy_output=True` requires `inplace=False`")
@@ -1239,28 +1247,20 @@ class EBSD(KikuchipySignal2D):
             if signal_mask.all():
                 raise ValueError("A signal mask excluding all pixels was passed")
 
-        if sigma is None:
-            sigma = _estimate_sigma_nlpar(patterns=self.data, signal_mask=signal_mask)
-            gc.collect()
-        else:
-            sigma = np.asarray(sigma, dtype=np.float32)
+        if sigma is not None:
+            if not isinstance(sigma, da.Array):
+                sigma = np.asarray(sigma, dtype=np.float32)
             if sigma.shape != nav_shape:
                 raise ValueError(
                     f"The sigma shape {sigma.shape} must be identical to the "
                     f"signal's navigation shape {nav_shape}"
                 )
 
-        if lamda is None:
-            lamda = np.median(
-                _optimise_lambda(
-                    patterns=self.data,
-                    search_radius=1,
-                    dthresh=0.0,
-                    signal_mask=signal_mask,
-                    target_weights=(0.5, 0.34, 0.25),
-                )
-            )
-        lamda = float(lamda)
+        register_pbar = show_progressbar or (
+            show_progressbar is None and hs.preferences.General.show_progressbar
+        )
+        if dask_config_kwargs is None:
+            dask_config_kwargs = {}
 
         # Create dask array of signal patterns and do processing on this
         if self._lazy:
@@ -1277,9 +1277,28 @@ class EBSD(KikuchipySignal2D):
             nav_chunks.append(ensure_minimum_chunksize(search_radius + 1, chunks_i))
         dask_array = dask_array.rechunk(tuple(nav_chunks) + (-1, -1))
 
-        sigma = da.from_array(
-            sigma[:, :, None, None], chunks=dask_array.chunks[:2] + (1, 1)
-        )
+        if sigma is None or lamda is None:
+            # Lazy array of sigma and the normalized distances to
+            # nearest neighbours, used to optimize lambda
+            sigma_and_distances = _estimate_sigma_and_distances(dask_array, signal_mask)
+
+            if lamda is None:
+                # All distances are needed in memory to optimize lambda
+                if register_pbar:
+                    pbar = ProgressBar()
+                    pbar.register()
+                with dask.config.set(**dask_config_kwargs):
+                    sigma_and_distances = sigma_and_distances.compute()
+                if register_pbar:
+                    pbar.unregister()
+                lamda = np.median(_optimise_lambda(sigma_and_distances[..., 1:]))
+
+            if sigma is None:
+                sigma = sigma_and_distances[..., 0]
+        lamda = float(lamda)
+
+        sigma = da.asarray(sigma, dtype=np.float32)[:, :, None, None]
+        sigma = sigma.rechunk(dask_array.chunks[:2] + (1, 1))
 
         dtype_out = self.data.dtype
         omin, omax = dtype_range[dtype_out.type]
@@ -1300,15 +1319,9 @@ class EBSD(KikuchipySignal2D):
         )
 
         return_lazy = lazy_output or (lazy_output is None and self._lazy)
-        register_pbar = show_progressbar or (
-            show_progressbar is None and hs.preferences.General.show_progressbar
-        )
         if not return_lazy and register_pbar:
             pbar = ProgressBar()
             pbar.register()
-
-        if dask_config_kwargs is None:
-            dask_config_kwargs = {}
 
         if inplace:
             if not return_lazy:
