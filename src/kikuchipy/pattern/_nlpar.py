@@ -29,20 +29,11 @@ from kikuchipy.pattern.chunk import _rescale_neighbour_averaged_patterns
 _logger = logging.getLogger(__name__)
 
 
-def _estimate_sigma_nlpar(
-    patterns: np.ndarray,
-    signal_mask: np.ndarray,
-) -> np.ndarray:
-    """Estimate patterns' approximate standard deviation (sigma) of the
-    noise.
+def _estimate_sigma_nlpar(patterns: np.ndarray, signal_mask: np.ndarray) -> np.ndarray:
+    """Estimate patterns' standard deviation (sigma) of the noise.
 
-    If :mod:`pyebsdindex` is installed, the
-    :func:`pyebsdindex.nlpar.NLPAR.sigma_numba` is run to calculate the
-    patterns' standard deviation of the noise. If not, the patterns'
-    standard deviation is calculated and returned.
-
-    See docstring of :func:
-    `kikuchipy.signals.ebsd.average_non_local_neighbour_patterns`.
+    See docstring of
+    :meth:`~kikuchipy.signals.EBSD.average_non_local_neighbour_patterns`.
 
     Parameters
     ----------
@@ -108,8 +99,8 @@ def _optimise_lambda(
 ) -> np.ndarray:
     """This function is essentially the same as
     :func:`pyebsdindex.nlpar_cpu.opt_lambda_cpu`, but slightly modified
-    to enable optimisation of lambda through
-    :func:`average_non_local_neighbour_patterns`.
+    to enable optimization of lambda through
+    :func:`_average_non_local_neighbour_patterns`.
 
     Parameters
     ----------
@@ -218,7 +209,7 @@ def _average_non_local_neighbour_patterns(
     omin: int | float,
     omax: int | float,
 ) -> np.ndarray:
-    """See docstring of :func:`average_non_local_neighbour_patterns`."""
+    """See docstring of the using EBSD method."""
 
     pats = patterns.astype("float32")
     nrows, ncols, h, w = pats.shape
