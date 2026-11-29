@@ -1,4 +1,5 @@
-# Copyright 2019-2024 The kikuchipy developers
+#
+# Copyright 2019-2026 the kikuchipy developers
 #
 # This file is part of kikuchipy.
 #
@@ -14,14 +15,18 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with kikuchipy. If not, see <http://www.gnu.org/licenses/>.
+#
+
+import logging
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 import scipy.optimize as opt
 
-from kikuchipy._constants import verify_dependency_or_raise
 from kikuchipy.filters.window import Window
 from kikuchipy.pattern.chunk import _rescale_neighbour_averaged_patterns
+
+_logger = logging.getLogger(__name__)
 
 
 def _estimate_sigma_nlpar(
@@ -53,47 +58,43 @@ def _estimate_sigma_nlpar(
     -------
     sigma
         Patterns' standard deviation (of the noise).
+
+    Notes
+    -----
+    Requires PyEBSDIndex.
     """
-    if verify_dependency_or_raise("pyebsdindex", "Sigma estimation") is None:
-        from pyebsdindex import nlpar
+    from pyebsdindex.nlpar_cpu import NLPAR
 
-        sigma_numba = getattr(nlpar.NLPAR(), "sigma_numba")
+    pats = np.asarray(patterns, dtype=np.float32)
 
-        pats = np.asarray(patterns, dtype=np.float32)
-
-        ndim = np.ndim(pats)
-        if ndim == 3:
-            nrows, ncols = pats.shape[0], 1
-        else:
-            nrows, ncols = pats.shape[:2]
-        h, w = pats.shape[-2:]
-        npix = h * w
-
-        if signal_mask is not None:
-            if signal_mask.shape != (h, w):
-                raise ValueError(
-                    "The shape of 'signal_mask' must match the signal shape."
-                )
-        elif signal_mask is None:
-            signal_mask = np.zeros((h, w), dtype=bool)
-
-        indices = np.arange(npix) * ~signal_mask.flatten()
-
-        # Line 754: sigma, corr. accumulated squared difference, and
-        # norm. distances for lamda opt.:
-        sigma, _d2, _n2 = sigma_numba(
-            pats.reshape((nrows * ncols,) + (-1,)).copy(),
-            nn=1,  # search_radius
-            nrows=nrows,
-            ncols=ncols,
-            rowstartcount=np.asarray((0, nrows)),
-            colstartcount=np.asarray((0, ncols)),
-            indices=indices,
-            saturation_protect=True,
-        )
+    ndim = np.ndim(pats)
+    if ndim == 3:
+        nrows, ncols = pats.shape[0], 1
     else:
-        # A crude estimate:
-        sigma = np.std(patterns, axis=(-2, -1), astype=np.float32)
+        nrows, ncols = pats.shape[:2]
+    h, w = pats.shape[-2:]
+    npix = h * w
+
+    if signal_mask is not None:
+        if signal_mask.shape != (h, w):
+            raise ValueError("The shape of 'signal_mask' must match the signal shape.")
+    elif signal_mask is None:
+        signal_mask = np.zeros((h, w), dtype=bool)
+
+    indices = np.arange(npix)[np.flatnonzero(~signal_mask)]
+
+    # Line 754: sigma, corr. accumulated squared difference, and
+    # norm. distances for lamda opt.:
+    sigma, *_ = NLPAR.sigma_numba(
+        pats.reshape((nrows * ncols,) + (-1,)).copy(),
+        nn=1,  # search_radius
+        nrows=nrows,
+        ncols=ncols,
+        rowstartcount=np.asarray((0, nrows)),
+        colstartcount=np.asarray((0, ncols)),
+        indices=indices,
+        saturation_protect=True,
+    )
 
     return sigma.astype(np.float32)
 
@@ -132,11 +133,15 @@ def _optimise_lambda(
     -------
     lamopt_values
         Array of optimised lamda corresponding to the target weights.
+
+    Notes
+    -----
+    Requires PyEBSDIndex.
     """
     # C.f. line 94:
     # will accept all keywords to calcsigma_cpu.
     # See NLPAR __init__ for default values
-    from pyebsdindex import nlpar
+    from pyebsdindex.nlpar_cpu import NLPAR
 
     patterns = np.asarray(patterns, dtype=np.float32)
 
@@ -152,22 +157,20 @@ def _optimise_lambda(
         metric = np.mean(np.abs(tw - 1.0 / w))
         return metric
 
-    nrows = np.uint64(nx)
-    ncols = np.uint64(ny)
+    ncols = np.uint64(nx)
+    nrows = np.uint64(ny)
 
     nn = search_radius
     nn = np.uint64(nn)
 
-    sigma_numba = getattr(nlpar.NLPAR(), "sigma_numba")
-
     if signal_mask is None:
         signal_mask = np.zeros((sy, sx), bool)
 
-    indices = np.arange(sy * sx) * ~signal_mask.flatten()
+    indices = np.arange(sy * sx)[np.flatnonzero(~signal_mask)]
 
     # C.f. lines 266 & 486:
     # https://github.com/USNavalResearchLaboratory/PyEBSDIndex/blob/main/pyebsdindex/nlpar_cpu.py
-    sigma, d2, n2 = sigma_numba(
+    sigma, d2, _ = NLPAR.sigma_numba(
         patterns.reshape((ny * nx, sy * sx)).copy(),
         nn=search_radius,
         nrows=nrows,
@@ -194,12 +197,13 @@ def _optimise_lambda(
 
         lamopt_values.append(lambopt1["x"])
 
-    print("", end="")
     lamopt_values = np.asarray(lamopt_values)
 
-    print("With target weights", target_weights)
-    print("The optimised lambda values are", lamopt_values.flatten())
-    print("Optimal choice (median): ", np.median(lamopt_values))
+    _logger.info(
+        f"With target weights: {target_weights}\n"
+        f"The optimized lambda values are: {lamopt_values.flatten()}\n"
+        f"Optimal choice (median): {np.median(lamopt_values)}"
+    )
 
     return lamopt_values.flatten()
 

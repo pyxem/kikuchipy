@@ -1794,7 +1794,7 @@ class TestAverageNonLocalNeighbourPatternsEBSD:
             d = d.compute()
 
         answer = answer.reshape((3, 3, 3, 3)).astype(np.uint8)
-        assert np.allclose(dummy_signal.data, answer, rtol=1)
+        assert np.allclose(dummy_signal.data, answer, atol=1)
         assert dummy_signal.data.dtype == answer.dtype
 
     def test_average_non_local_neighbour_patterns_no_averaging(self, dummy_signal):
@@ -1823,7 +1823,7 @@ class TestAverageNonLocalNeighbourPatternsEBSD:
             dtype=np.uint8
         ).reshape(dummy_signal.axes_manager.shape)
         # fmt: on
-        assert np.allclose(dummy_signal.data, answer, rtol=1)
+        assert np.allclose(dummy_signal.data, answer, atol=1)
         assert dummy_signal.data.dtype == answer.dtype
 
     def test_average_non_local_neighbour_patterns_window_1d(self, dummy_signal):
@@ -1831,17 +1831,19 @@ class TestAverageNonLocalNeighbourPatternsEBSD:
         # fmt: off
         # One pattern per line
         answer = np.array(
-            [226, 155, 212, 254, 198, 226, 254,  28,   0, 255, 198, 226, 198,
-               0, 226, 226, 198, 170,   0,  84,  84, 141,  56, 254,  84,  84,
-             254, 233, 106, 212, 233, 170, 233, 255,  21,   0, 113,   0, 255,
-               0,  27,   0,  56,  56, 141, 254, 185,   0, 127, 217, 220, 212,
-             187,  10, 170,  42, 255, 127, 169,   0,  42,  42,   0, 141, 254,
-             226, 113, 169,   0,  56, 255,  56, 254,  71,  29, 142, 108, 145,
-               0, 107, 246],
+            [
+                226, 155, 212, 254, 198, 226, 254,  28,   0, 255, 198, 226, 198,
+                  0, 226, 226, 198, 170,   0,  84,  84, 141,  56, 254,  84,  84,
+                254, 233, 106, 212, 233, 170, 233, 255,  21,   0, 113,   0, 255,
+                  0,  27,   0,  56,  56, 141, 254, 185,   0, 127, 217, 220, 212,
+                187,  10, 170,  42, 255, 127, 169,   0,  42,  42,   0, 141, 254,
+                226, 113, 169,   0,  56, 255,  56, 254,  71,  29, 142, 108, 145,
+                  0, 107, 246
+            ],
             dtype=np.uint8
         ).reshape(dummy_signal.axes_manager.shape)
         # fmt: on
-        assert np.allclose(dummy_signal.data, answer, rtol=1)
+        assert np.allclose(dummy_signal.data, answer, atol=1)
         assert dummy_signal.data.dtype == answer.dtype
 
     def test_average_non_local_neighbour_patterns_pass_window(self, dummy_signal):
@@ -1850,18 +1852,19 @@ class TestAverageNonLocalNeighbourPatternsEBSD:
         # fmt: off
         # One pattern per line
         answer = np.array(
-            [217, 173, 205, 255, 194, 215, 246,  31,   0, 255, 202, 230, 207,
-               0, 236, 231, 192, 169,   0,  83,  84, 140,  49, 255,  84,  83,
-             253, 240,  56, 212, 212, 141, 240, 254,  14,   0, 113,   0, 255,
-               0,  27,   0,  57,  56, 141, 255, 188,   0, 127, 220, 221, 217,
-             189,   5, 170,  42, 255, 127, 169,   0,  42,  42,   0, 141, 254,
-             226, 113, 169,   0,  56, 255,  56, 255,  72,  31, 143, 109, 145,
-               0, 108, 249
+            [
+                217, 173, 205, 255, 194, 215, 246,  31,   0, 255, 202, 230, 207,
+                  0, 236, 231, 192, 169,   0,  83,  84, 140,  49, 255,  84,  83,
+                253, 240,  56, 212, 212, 141, 240, 254,  14,   0, 113,   0, 255,
+                  0,  27,   0,  57,  56, 141, 255, 188,   0, 127, 220, 221, 217,
+                189,   5, 170,  42, 255, 127, 169,   0,  42,  42,   0, 141, 254,
+                226, 113, 169,   0,  56, 255,  56, 255,  72,  31, 143, 109, 145,
+                  0, 108, 249
             ],
             dtype=np.uint8
         ).reshape(dummy_signal.axes_manager.shape)
         # fmt: on
-        assert np.allclose(dummy_signal.data, answer, rtol=1)
+        assert np.allclose(dummy_signal.data, answer, atol=1)
         assert dummy_signal.data.dtype == answer.dtype
 
     def test_average_non_local_neighbour_patterns_lazy(self):
@@ -1942,7 +1945,6 @@ class TestAverageNonLocalPatternsEBSDAndPyEBSDIndexNLPAR:
 
         lamda = 1.0
 
-        # Doesn't work with numba < 0.58
         out = nlpar(
             data=patterns,
             lam=lamda,
@@ -1960,7 +1962,6 @@ class TestAverageNonLocalPatternsEBSDAndPyEBSDIndexNLPAR:
         out = kp.signals.EBSD(out.reshape(s.data.shape))
         out.rescale_intensity(dtype_out=dtype_out)
 
-        # Doesn't work properly with Dask < 2024.12.0
         s.average_non_local_neighbour_patterns(
             window="rectangular",
             window_shape=(3, 3),
@@ -1970,7 +1971,7 @@ class TestAverageNonLocalPatternsEBSDAndPyEBSDIndexNLPAR:
         )
         s.rescale_intensity(dtype_out=dtype_out)
         # Due to edges being handled differently
-        assert np.allclose(out.inav[1:-1, 1:-1], s.inav[1:-1, 1:-1], rtol=1)
+        assert np.allclose(out.data[1:-1, 1:-1], s.data[1:-1, 1:-1], atol=1)
 
 
 class TestVirtualBackscatterElectronImaging:
