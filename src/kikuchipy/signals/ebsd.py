@@ -30,6 +30,7 @@ import warnings
 
 import dask
 import dask.array as da
+from dask.array.overlap import ensure_minimum_chunksize
 from dask.diagnostics.progress import ProgressBar
 import hyperspy.api as hs
 from hyperspy.axes import AxesManager
@@ -1112,182 +1113,192 @@ class EBSD(KikuchipySignal2D):
 
     def average_non_local_neighbour_patterns(
         self,
-        window: str | np.ndarray | da.Array | Window[bool, ...] = "circular",
-        window_shape: tuple[int, ...] = (7, 7),
+        search_radius: int = 3,
         sigma: np.ndarray | da.Array | None = None,
-        lamda: int | float | None = 0.9,
+        lamda: float | None = 0.9,
         signal_mask: np.ndarray | None = None,
         show_progressbar: bool | None = None,
         inplace: bool = True,
         lazy_output: bool | None = None,
         dask_config_kwargs: dict | None = None,
-        **kwargs,
     ) -> None | EBSD | LazyEBSD:
-        """Average non-local patterns within a window.
+        """Average patterns with similar patterns within a search window
+        :cite:`brewick2019nlpar`.
 
-        The amount of averaging is weighted based on sigma and lamda.
-        All patterns are averaged within the same window. Resulting pattern
-        intensities are rescaled to fill the input patterns' data type range
-        individually.
+        Each pattern is replaced by a weighted average of the patterns
+        in a square search window centered on the pattern. The weight of
+        each pattern decreases with its distance to the center pattern,
+        normalized by the noise (*sigma*) of the two patterns. How fast
+        the weights decrease is controlled by *lamda*. Resulting pattern
+        intensities are rescaled to fill the input patterns' data type
+        range individually.
 
-        For further details, see :cite:`brewick2019nlpar`.
+        This method uses the non-local pattern averaging (NLPAR) CPU
+        implementation in :mod:`pyebsdindex`.
 
         Parameters
         ----------
-        window
-            Name of averaging window or an array. Available types are
-            listed in :func:`scipy.signal.windows.get_window`, in
-            addition to a ``circular`` window (default) filled with
-            ones in which corner coefficients are set to zero. See
-            :func:`~kikuchipy.signals.ebsd.average_neighbour_patterns`
-            for details.
-        window_shape
-            Shape of averaging window. Not used if a custom window or
-            :class:`~kikuchipy.filters.Window` is passed to ``window``.
-            This can be either 1D or 2D, and can be asymmetrical.
-            Default is ``(7, 7)``.
+        search_radius
+            Search radius in number of patterns. The search window is a
+            square of shape (2 * search_radius + 1,) * 2. Default is 3,
+            giving a window of shape (7, 7). Near the scan edges, the
+            window is shifted inwards so that it stays inside the scan.
         sigma
-            Standard deviation of the signal noise. Default is ``None``.
+            Standard deviation of the noise of each pattern, of the same
+            shape as the navigation shape. If not given, it is estimated
+            from the difference between each pattern and its most
+            similar nearest neighbour (see *Notes*).
         lamda
-            Parameter controlling the averaging weight decay. If None,
-            an optimised value will be estimated using pyebsdindex'
-            implementation. Default is ``0.9``.
+            Parameter controlling the averaging weight decay. Higher
+            values give more averaging. If not given, an optimized value
+            is estimated using PyEBSDIndex' implementation. Default is
+            0.9.
         signal_mask
-            A boolean mask equal to the experimental patterns' detector/
-            signal shape, where only pixels equal to ``False`` are averaged.
-            If not given, all pixels are used. Default is ``None``.
+            A boolean mask of the detector/signal shape, where pixels
+            equal to True are not used in the calculations and are not
+            averaged. If not given, all pixels are used.
         show_progressbar
             Whether to show a progressbar. If not given, the value of
             :obj:`hyperspy.api.preferences.General.show_progressbar`
-            is used. Default is ``None``.
+            is used.
         inplace
             Whether to operate on the current signal or return a new
-            one. Default is ``True``.
+            one. Default is True.
         lazy_output
             Whether the returned signal is lazy. If not given this
-            follows from the current signal. Can only be ``True`` if
-            ``inplace=False``. Default is ``None``.
+            follows from the current signal. Can only be True if
+            *inplace* is False.
         dask_config_kwargs
-            Keyword arguments passed to the :mod:`dask.config`
-            when computing the average patterns. For example, to adjust
-            the number of workers locally, pass
-            ``dask_config_kwargs=dict(num_workers=4)``. Default is
-            ``None``.
-        **kwargs
-            Keyword arguments passed to the available window type listed
-            in :func:`~scipy.signal.windows.get_window`. If not given,
-            the default values of that particular window are used.
-            Default is ``None``.
+            Keyword arguments passed to :func:`dask.config.set` when
+            computing the averaged patterns. Not used if the output is
+            lazy.
 
         Returns
         -------
         s_out
-            Averaged signal, returned if ``inplace=False``. Whether it
-            is lazy is determined from ``lazy_output``.
+            Averaged signal, returned if *inplace* is False. Whether it
+            is lazy is determined from *lazy_output*.
+
+        Raises
+        ------
+        ValueError
+            If the signal does not have two navigation dimensions, if it
+            excludes all pixels, or if the search window is larger than
+            the scan.
+
+        See Also
+        --------
+        average_neighbour_patterns
+
+        Notes
+        -----
+        Requires PyEBSDIndex.
+
+        If *sigma* is not given, it is estimated chunk by chunk. Pixels
+        with an intensity of at least 99.61% of the maximum intensity of
+        all patterns are then excluded. This maximum is computed
+        immediately, also for a lazy signal.
+
+        If *lamda* is not given, sigma and the distances needed to
+        optimize lamda are computed immediately, also for a lazy
+        signal. Only ten values per pattern are kept in memory.
+
+        The averaging is computed in parallel over patterns by Numba,
+        one chunk at a time.
         """
+        verify_dependency_or_raise("pyebsdindex", "Non-local pattern averaging")
+        from kikuchipy.pattern._nlpar import (
+            _estimate_sigma_and_distances,
+            _optimise_lambda,
+        )
 
         if lazy_output and inplace:
             raise ValueError("`lazy_output=True` requires `inplace=False`")
 
-        if signal_mask is not None:
-            if signal_mask.sum() == np.prod(self._signal_shape_rc):
-                warnings.warn(
-                    "A signal mask excluding the whole signal was passed. No "
-                    "averaging is therefore performed."
-                )
-                return
+        if search_radius < 1:
+            raise ValueError("`search_radius` must be a positive integer")
+        search_radius = int(search_radius)
 
-        if isinstance(window, Window) and window.is_valid:
-            averaging_window = copy.copy(window)
-        else:
-            averaging_window = Window(window=window, shape=window_shape, **kwargs)
-        averaging_window = averaging_window.astype(bool)
+        if self.axes_manager.navigation_dimension != 2:
+            raise ValueError(
+                "Non-local pattern averaging requires a signal with two navigation "
+                "dimensions"
+            )
 
         nav_shape = self._navigation_shape_rc
-        window_shape = averaging_window.shape
-        if window_shape in [(1,), (1, 1)]:
-            # Do nothing if a window of shape (1,) or (1, 1) is passed
-            warnings.warn(
-                f"A window of shape {window_shape} was passed, no averaging is "
-                "therefore performed"
+        window_size = 2 * search_radius + 1
+        if min(nav_shape) < window_size:
+            raise ValueError(
+                f"The search window of shape {(window_size,) * 2} given by "
+                f"`search_radius={search_radius}` is larger than the navigation shape "
+                f"{nav_shape}. Reduce the search radius."
             )
-            return
-        elif averaging_window.ndim == 1:
-            averaging_window = averaging_window[..., None]
-        elif len(nav_shape) > len(window_shape):
-            averaging_window = averaging_window.reshape(window_shape + (1,))
 
-        # Add signal dimensions to window array to enable its use with
-        # Dask's map_overlap()
-        sig_dim = self.axes_manager.signal_dimension
-        averaging_window = averaging_window.reshape(
-            averaging_window.shape + (1,) * sig_dim
+        sig_shape = self._signal_shape_rc
+        if signal_mask is None:
+            signal_mask = np.zeros(sig_shape, dtype=bool)
+        else:
+            signal_mask = np.asarray(signal_mask, dtype=bool)
+            if signal_mask.shape != sig_shape:
+                raise ValueError(
+                    f"The signal mask shape {signal_mask.shape} must be identical to "
+                    f"the signal shape {sig_shape}"
+                )
+            if signal_mask.all():
+                raise ValueError("A signal mask excluding all pixels was passed")
+
+        if sigma is not None:
+            if not isinstance(sigma, da.Array):
+                sigma = np.asarray(sigma, dtype=np.float32)
+            if sigma.shape != nav_shape:
+                raise ValueError(
+                    f"The sigma shape {sigma.shape} must be identical to the "
+                    f"signal's navigation shape {nav_shape}"
+                )
+
+        register_pbar = show_progressbar or (
+            show_progressbar is None and hs.preferences.General.show_progressbar
         )
+        if dask_config_kwargs is None:
+            dask_config_kwargs = {}
 
         # Create dask array of signal patterns and do processing on this
         if self._lazy:
             old_chunks = self.data.chunks
         dask_array = get_dask_array(signal=self, chunk_bytes=8e6, rechunk=True)
 
-        # Ensure the dask array is four dimensional.
-        is_1d_nav = self.axes_manager.navigation_dimension == 1
-        if is_1d_nav:
-            # Expand navigation dimension:
-            dask_array = dask_array[:, None, ...]
+        # Near the scan edges, the search window is shifted inwards. For
+        # the result to be independent of chunking, each chunk must
+        # therefore, with its overlap, be at least as large as the
+        # window. The scan itself is at least as large as the window
+        # (checked above).
+        nav_chunks = []
+        for chunks_i in dask_array.chunks[:2]:
+            nav_chunks.append(ensure_minimum_chunksize(search_radius + 1, chunks_i))
+        dask_array = dask_array.rechunk(tuple(nav_chunks) + (-1, -1))
 
-        if signal_mask is None:
-            signal_mask = np.zeros(self._signal_shape_rc, bool)
+        if sigma is None or lamda is None:
+            # Lazy array of sigma and the normalized distances to
+            # nearest neighbours, used to optimize lambda
+            sigma_and_distances = _estimate_sigma_and_distances(dask_array, signal_mask)
 
-        if sigma is None:
-            from kikuchipy.pattern._nlpar import _estimate_sigma_nlpar
+            if lamda is None:
+                # All distances are needed in memory to optimize lambda
+                if register_pbar:
+                    pbar = ProgressBar()
+                    pbar.register()
+                with dask.config.set(**dask_config_kwargs):
+                    sigma_and_distances = sigma_and_distances.compute()
+                if register_pbar:
+                    pbar.unregister()
+                lamda = np.median(_optimise_lambda(sigma_and_distances[..., 1:]))
 
-            sigma = _estimate_sigma_nlpar(patterns=self.data, signal_mask=signal_mask)
-            gc.collect()
-        else:
-            if sigma.shape != self._navigation_shape_rc:
-                raise ValueError(
-                    f"The sigma shape {sigma.shape} must be identical to the "
-                    f"signal's navigation shape {nav_shape}."
-                )
+            if sigma is None:
+                sigma = sigma_and_distances[..., 0]
+        lamda = float(lamda)
 
-        if is_1d_nav:
-            sigma = sigma.reshape(sigma.shape[0], 1)
-
-        if lamda is None:
-            verify_dependency_or_raise("pyebsdindex", "Lamda optimisation")
-            from kikuchipy.pattern._nlpar import _optimise_lambda
-
-            lamda = np.median(
-                _optimise_lambda(
-                    patterns=self.data,
-                    search_radius=1,
-                    dthresh=0.0,
-                    signal_mask=signal_mask,
-                    target_weights=(0.5, 0.34, 0.25),
-                ),
-                axis=-1,
-            )
-
-        # Add signal dimensions to array be able to use with Dask's
-        # map_overlap()
-        nav_dim_internal = dask_array.ndim - sig_dim
-        for i in range(sig_dim):
-            sigma = np.expand_dims(sigma, axis=sigma.ndim)
-
-        sigma = da.from_array(
-            sigma, chunks=dask_array.chunks[:nav_dim_internal] + (1,) * sig_dim
-        )
-
-        window_dim = averaging_window.ndim
-        overlap_depth = {}
-        for i in range(nav_dim_internal):
-            if i < window_dim and dask_array.chunks[i][0] < dask_array.shape[i]:
-                overlap_depth[i] = (window_shape[i] // 2) + 1
-            else:
-                overlap_depth[i] = 1
-        overlap_depth.update(
-            {i: 0 for i in self.axes_manager.signal_indices_in_array[::-1]}
-        )
+        sigma = da.asarray(sigma, dtype=np.float32)[:, :, None, None]
+        sigma = sigma.rechunk(dask_array.chunks[:2] + (1, 1))
 
         dtype_out = self.data.dtype
         omin, omax = dtype_range[dtype_out.type]
@@ -1296,40 +1307,26 @@ class EBSD(KikuchipySignal2D):
             _average_non_local_neighbour_patterns,
             dask_array,
             sigma,
-            window=averaging_window,
             lamda=lamda,
+            search_radius=search_radius,
             signal_mask=signal_mask,
             dtype_out=dtype_out,
             omin=omin,
             omax=omax,
             dtype=dtype_out,
-            depth=overlap_depth,
+            depth={0: search_radius, 1: search_radius, 2: 0, 3: 0},
             boundary="none",
         )
 
-        if is_1d_nav:
-            averaged_patterns = averaged_patterns[:, 0, :, :]
-
         return_lazy = lazy_output or (lazy_output is None and self._lazy)
-        register_pbar = show_progressbar or (
-            show_progressbar is None and hs.preferences.General.show_progressbar
-        )
         if not return_lazy and register_pbar:
             pbar = ProgressBar()
             pbar.register()
 
         if inplace:
             if not return_lazy:
-                if dask_config_kwargs is None:
-                    dask_config_kwargs = dict()
-
-                if dask_config_kwargs.get("num_workers") is None:
-                    dask_config_kwargs.setdefault("num_workers", 2)
-
                 with dask.config.set(**dask_config_kwargs):
-                    averaged_patterns.store(
-                        self.data, compute=True, scheduler="threads"
-                    )
+                    averaged_patterns.store(self.data, compute=True)
             else:
                 averaged_patterns = averaged_patterns.rechunk(old_chunks)
                 self.data = averaged_patterns
@@ -1337,9 +1334,9 @@ class EBSD(KikuchipySignal2D):
         else:
             s_out = LazyEBSD(averaged_patterns, **self._get_custom_attributes())
             if not return_lazy:
-                s_out.compute()
+                with dask.config.set(**dask_config_kwargs):
+                    s_out.compute()
 
-        # Don't sink:
         gc.collect()
 
         if not return_lazy and register_pbar:

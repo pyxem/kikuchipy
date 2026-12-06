@@ -18,126 +18,169 @@
 #
 
 import logging
+import threading
 
+import dask.array as da
 import numpy as np
-from numpy.lib.stride_tricks import sliding_window_view
 import scipy.optimize as opt
 
-from kikuchipy.filters.window import Window
 from kikuchipy.pattern.chunk import _rescale_neighbour_averaged_patterns
 
 _logger = logging.getLogger(__name__)
 
+# PyEBSDIndex' NLPAR kernels (sigma estimation and averaging) are
+# parallel Numba functions. Numba's default threading layer
+# ("workqueue") aborts the Python process if such functions are called
+# from more than one thread at a time, which happens when Dask computes
+# chunks in parallel threads. Calls are therefore serialized with this
+# lock. The kernels themselves run in parallel over patterns.
+_NLPAR_LOCK = threading.Lock()
 
-def _estimate_sigma_nlpar(patterns: np.ndarray, signal_mask: np.ndarray) -> np.ndarray:
-    """Estimate patterns' standard deviation (sigma) of the noise.
+# Nearest neighbour search radius used by PyEBSDIndex when estimating
+# sigma and optimizing lambda
+_SIGMA_SEARCH_RADIUS = 1
 
-    See docstring of
-    :meth:`~kikuchipy.signals.EBSD.average_non_local_neighbour_patterns`.
+
+def _estimate_sigma_and_distances(
+    patterns: da.Array,
+    signal_mask: np.ndarray,
+    saturation_protect: bool = True,
+) -> da.Array:
+    """Return a lazy estimate of the patterns' standard deviation
+    (sigma) of the noise and of the normalized distances to their
+    nearest neighbours, using PyEBSDIndex' NLPAR implementation.
+
+    The estimate of sigma for a pattern is based on the smallest
+    distance to its nearest neighbours. The normalized distances are
+    used to optimize the averaging parameter lambda.
 
     Parameters
     ----------
     patterns
-        EBSD patterns.
+        Patterns of shape (n rows, n columns, height, width), with
+        only one chunk in the signal dimensions.
     signal_mask
-        A boolean mask of detector pixels to consider in the
-        calculations. (equal to ``False``, i.e. pixels to *mask
-        out* are ``True``.) The mask must be equal to the signal's
-        signal shape. If not given all pixels are used.
+        Boolean mask of shape (height, width), where pixels equal to
+        True are not used in the calculations.
+    saturation_protect
+        Whether to exclude pixels with an intensity of at least 99.61%
+        of the maximum intensity of all patterns. Default is True. If
+        True, the maximum intensity is computed immediately.
 
     Returns
     -------
-    sigma
-        Patterns' standard deviation (of the noise).
+    sigma_and_distances
+        Array of shape (n rows, n columns, 10). The first element along
+        the last axis is sigma, while the remaining nine are the
+        normalized distances to the pattern itself and its nearest
+        neighbours.
 
     Notes
     -----
-    Requires PyEBSDIndex.
+    Requires PyEBSDIndex. The result is independent of chunking.
+    """
+    # The normalized distances of a pattern depend on the sigma of its
+    # neighbours, which depend on the neighbours' neighbours
+    depth = 2 * _SIGMA_SEARCH_RADIUS
+
+    # Compute the maximum before building the graph: Having it in the
+    # graph forces Dask to keep all patterns in memory until it is known
+    if saturation_protect:
+        data_max = np.float32(patterns.max().compute())
+    else:
+        data_max = np.float32(0)
+
+    overlapped = da.overlap.overlap(
+        patterns, depth={0: depth, 1: depth, 2: 0, 3: 0}, boundary="none"
+    )
+    n_values = 1 + (2 * _SIGMA_SEARCH_RADIUS + 1) ** 2
+    sigma_and_distances = da.map_blocks(
+        _estimate_sigma_and_distances_chunk,
+        overlapped,
+        data_max=data_max,
+        indices=np.flatnonzero(~signal_mask).astype(np.int64),
+        saturation_protect=saturation_protect,
+        drop_axis=(2, 3),
+        new_axis=2,
+        chunks=overlapped.chunks[:2] + ((n_values,),),
+        dtype=np.float32,
+    )
+    sigma_and_distances = da.overlap.trim_internal(
+        sigma_and_distances, {0: depth, 1: depth, 2: 0}, boundary="none"
+    )
+
+    return sigma_and_distances
+
+
+def _estimate_sigma_and_distances_chunk(
+    patterns: np.ndarray,
+    data_max: np.float32,
+    indices: np.ndarray,
+    saturation_protect: bool,
+) -> np.ndarray:
+    """Estimate sigma and normalized distances for a chunk of patterns.
+
+    See :func:`_estimate_sigma_and_distances` for details.
     """
     from pyebsdindex.nlpar_cpu import NLPAR
 
-    pats = np.asarray(patterns, dtype=np.float32)
+    nrows, ncols, h, w = patterns.shape
+    n_patterns = nrows * ncols
 
-    ndim = np.ndim(pats)
-    if ndim == 3:
-        nrows, ncols = pats.shape[0], 1
-    else:
-        nrows, ncols = pats.shape[:2]
-    h, w = pats.shape[-2:]
-    npix = h * w
+    # PyEBSDIndex excludes saturated pixels based on the maximum
+    # intensity of the patterns passed in. To make the result
+    # independent of chunking, an extra pattern with the maximum
+    # intensity of all patterns is appended. Only the first
+    # nrows * ncols patterns are used otherwise.
+    data = np.empty((n_patterns + 1, h * w), dtype=np.float32)
+    data[:n_patterns] = patterns.reshape(n_patterns, h * w)
+    data[n_patterns] = data_max
 
-    if signal_mask is not None:
-        if signal_mask.shape != (h, w):
-            raise ValueError("The shape of 'signal_mask' must match the signal shape.")
-    elif signal_mask is None:
-        signal_mask = np.zeros((h, w), dtype=bool)
+    with _NLPAR_LOCK:
+        sigma, distances, _ = NLPAR.sigma_numba(
+            data,
+            nn=np.int64(_SIGMA_SEARCH_RADIUS),
+            nrows=np.int64(nrows),
+            ncols=np.int64(ncols),
+            rowstartcount=np.array([0, nrows], dtype=np.int64),
+            colstartcount=np.array([0, ncols], dtype=np.int64),
+            indices=indices,
+            saturation_protect=saturation_protect,
+        )
 
-    indices = np.arange(npix)[np.flatnonzero(~signal_mask)]
-
-    # Line 754: sigma, corr. accumulated squared difference, and
-    # norm. distances for lamda opt.:
-    sigma, *_ = NLPAR.sigma_numba(
-        pats.reshape((nrows * ncols,) + (-1,)).copy(),
-        nn=1,  # search_radius
-        nrows=nrows,
-        ncols=ncols,
-        rowstartcount=np.asarray((0, nrows)),
-        colstartcount=np.asarray((0, ncols)),
-        indices=indices,
-        saturation_protect=True,
-    )
-
-    return sigma.astype(np.float32)
+    return np.concatenate([sigma[..., None], distances], axis=-1)
 
 
 def _optimise_lambda(
-    patterns: np.ndarray,
-    search_radius: int = 1,
+    distances: np.ndarray,
     dthresh: float = 0.0,
-    signal_mask: np.ndarray | None = None,
     target_weights: tuple | list = (0.5, 0.34, 0.25),
 ) -> np.ndarray:
-    """This function is essentially the same as
-    :func:`pyebsdindex.nlpar_cpu.opt_lambda_cpu`, but slightly modified
-    to enable optimization of lambda through
-    :func:`_average_non_local_neighbour_patterns`.
+    """Return values of the averaging parameter lambda giving the
+    target average weights of the center pattern.
+
+    This is the optimization in
+    :meth:`pyebsdindex.nlpar_cpu.NLPAR.opt_lambda_cpu`, without the
+    reading of patterns from file.
 
     Parameters
     ----------
-    patterns
-        EBSD patterns.
-    search_radius
-        Pattern nearest neighbour search radius.
+    distances
+        Normalized distances of each pattern to the pattern itself and
+        its nearest neighbours of shape (n rows, n columns, 9), as
+        returned from :func:`_estimate_sigma_and_distances`.
     dthresh
-        Distance threshold used during NLPAR weighting to
-        suppress neighbours that are too dissimilar.
-    signal_mask
-        A boolean mask of detector pixels to consider in the
-        calculations. (equal to ``False``, i.e. pixels to *mask
-        out* are ``True``.) The mask must be equal to the signal's
-        signal shape. If not given all pixels are used.'
+        Distance threshold used during NLPAR weighting to suppress
+        neighbours that are too dissimilar.
     target_weights
-        Target average weights (over all points in the EBSD scan)
-        that corresponds to an optimised lambda.
+        Target average weights (over all patterns) of the center
+        pattern, each giving one optimized lambda.
 
     Returns
     -------
     lamopt_values
-        Array of optimised lamda corresponding to the target weights.
-
-    Notes
-    -----
-    Requires PyEBSDIndex.
+        Optimized lambda for each target weight.
     """
-    # C.f. line 94:
-    # will accept all keywords to calcsigma_cpu.
-    # See NLPAR __init__ for default values
-    from pyebsdindex.nlpar_cpu import NLPAR
-
-    patterns = np.asarray(patterns, dtype=np.float32)
-
-    ny, nx, sy, sx = patterns.shape
-
     target_weights = np.asarray(target_weights)
     dthresh = np.float64(dthresh)
 
@@ -148,180 +191,109 @@ def _optimise_lambda(
         metric = np.mean(np.abs(tw - 1.0 / w))
         return metric
 
-    ncols = np.uint64(nx)
-    nrows = np.uint64(ny)
-
-    nn = search_radius
-    nn = np.uint64(nn)
-
-    if signal_mask is None:
-        signal_mask = np.zeros((sy, sx), bool)
-
-    indices = np.arange(sy * sx)[np.flatnonzero(~signal_mask)]
-
-    # C.f. lines 266 & 486:
-    # https://github.com/USNavalResearchLaboratory/PyEBSDIndex/blob/main/pyebsdindex/nlpar_cpu.py
-    sigma, d2, _ = NLPAR.sigma_numba(
-        patterns.reshape((ny * nx, sy * sx)).copy(),
-        nn=search_radius,
-        nrows=nrows,
-        ncols=ncols,
-        rowstartcount=np.asarray((0, ny)),
-        colstartcount=np.asarray((0, nx)),
-        indices=indices,
-    )
+    # For large scans, cut down on the optimization time
+    n_patterns = distances.shape[0] * distances.shape[1]
+    stride = 1 if n_patterns < 1e6 else 2
 
     lamopt_values = []
-    stride = (
-        1 if sigma.size < 1e6 else 2
-    )  # for large scans cut down on the optimization time.
     for tw in target_weights:
-        lam = 1.0
         lambopt1 = opt.minimize(
             loptfunc,
-            lam,
-            args=(d2[0::stride, 0::stride, :], tw, dthresh),
+            1.0,
+            args=(distances[0::stride, 0::stride, :], tw, dthresh),
             method="Nelder-Mead",
             bounds=[[0.001, 10.0]],
             options={"fatol": 0.0001},
         )
-
         lamopt_values.append(lambopt1["x"])
 
-    lamopt_values = np.asarray(lamopt_values)
+    lamopt_values = np.asarray(lamopt_values).flatten()
 
     _logger.info(
         f"With target weights: {target_weights}\n"
-        f"The optimized lambda values are: {lamopt_values.flatten()}\n"
+        f"The optimized lambda values are: {lamopt_values}\n"
         f"Optimal choice (median): {np.median(lamopt_values)}"
     )
 
-    return lamopt_values.flatten()
+    return lamopt_values
 
 
 def _average_non_local_neighbour_patterns(
     patterns: np.ndarray,
     sigma: np.ndarray,
-    lamda: int | float,
-    window: np.ndarray | Window,
+    lamda: float,
+    search_radius: int,
     signal_mask: np.ndarray,
     dtype_out: np.dtype,
     omin: int | float,
     omax: int | float,
 ) -> np.ndarray:
-    """See docstring of the using EBSD method."""
+    """Average non-local patterns in a chunk using PyEBSDIndex' NLPAR
+    implementation and rescale the averaged patterns.
 
-    pats = patterns.astype("float32")
-    nrows, ncols, h, w = pats.shape
-    win_shape = window.shape[:2]
+    See docstring of the using EBSD method.
 
-    sr = tuple(  # ((-row,+row), (-col,+col))
-        (
-            size // 2,
-            size - 1 - (size // 2),
+    Parameters
+    ----------
+    patterns
+        Patterns of shape (n rows, n columns, height, width).
+    sigma
+        Standard deviation of the noise of shape (n rows, n columns, 1,
+        1).
+    lamda
+        Parameter controlling the averaging weight decay.
+    search_radius
+        Search radius in number of patterns.
+    signal_mask
+        Boolean mask of shape (height, width), where pixels equal to
+        True are not used in the distance calculations, and are not
+        averaged.
+    dtype_out
+        Data type of the rescaled patterns.
+    omin, omax
+        Intensity range of the rescaled patterns.
+
+    Returns
+    -------
+    rescaled_patterns
+        Averaged and rescaled patterns.
+
+    Notes
+    -----
+    Requires PyEBSDIndex. Both dimensions of the chunk must be at least
+    as large as the search window (2 * search radius + 1).
+    """
+    from pyebsdindex.nlpar_cpu import NLPAR
+
+    nrows, ncols, h, w = patterns.shape
+
+    data = np.ascontiguousarray(
+        patterns.reshape(nrows * ncols, h * w), dtype=np.float32
+    )
+    indices = np.flatnonzero(~signal_mask).astype(np.int64)
+
+    with _NLPAR_LOCK:
+        averaged = NLPAR.nlpar_nb(
+            data=data,
+            lam=np.float32(lamda),
+            sr=np.int64(search_radius),
+            dthresh=np.float32(0),
+            sigma=np.ascontiguousarray(sigma.reshape(nrows, ncols), dtype=np.float32),
+            nrows=np.int64(nrows),
+            ncols=np.int64(ncols),
+            # Always pass a new array: The kernel modifies it in-place
+            calclim=np.array([0, 0, ncols, nrows], dtype=np.int64),
+            indices_in=indices,
+            saturation_protect=False,
+            diff_offset=np.float32(0),
         )
-        for size in win_shape
-    )
+    averaged = averaged.reshape(patterns.shape)
 
-    # Patterns of interest within the search window:
-    win_mask = np.asarray(window[:, :, 0, 0], dtype=bool).ravel()
-
-    # Center patterns | (nrows, ncols, h, w) -> (nrows, ncols, h*w[mask])
-    center = pats.reshape(nrows, ncols, h * w)[:, :, ~signal_mask.ravel()]
-
-    # Tot. num. of pixels of interest per pattern
-    npix = center.shape[-1]
-
-    # Mapping neighbour patterns and sigmas:
-    padded_pat = np.pad(
-        array=center,
-        pad_width=(sr[0], sr[1], (0, 0)),
-        mode="edge",
-    )
-
-    # Mapping neighbours
-    neigh = sliding_window_view(
-        padded_pat,
-        win_shape,
-        axis=(0, 1),
-    )
-
-    neigh = np.moveaxis(
-        a=neigh, source=(-2, -1), destination=(2, 3)
-    ).reshape(  # (..., sr[col], sr[row], npix) -> (..., sr[col]*sr[row][window], npix)
-        (nrows, ncols, np.prod(win_shape), npix)
-    )
-
-    neigh = neigh[:, :, win_mask, :]
-
-    padded_sigma = np.pad(
-        array=sigma,
-        pad_width=(sr[0], sr[1], (0, 0), (0, 0)),
-        mode="edge",
-    )
-
-    neigh_sigma = sliding_window_view(
-        padded_sigma,
-        win_shape,
-        axis=(0, 1),
-    )
-
-    neigh_sigma = neigh_sigma.reshape(
-        nrows,
-        ncols,
-        np.prod(win_shape),
-    )[:, :, win_mask]
-
-    # Expand center pattern dimensions: (nrows, ncols, 1, npix)
-    center = center[:, :, None, :]
-
-    # Euclidean distance | Eq. 3
-    diff = center - neigh
-
-    d2 = np.sum(diff * diff, axis=-1, dtype=np.float32)
-
-    # Sum of sigmas squared | c.f. Eq. 7
-    sig2 = (sigma[:, :, 0, 0, None] ** 2) + (neigh_sigma**2)
-
-    # Normalised distance | Eq. 7
-    num = d2 - (npix * sig2)
-    denom = sig2 * np.sqrt(2.0 * npix)
-
-    dist = np.zeros_like(d2, dtype=np.float32)
-
-    valid = denom > 1e-8
-    np.divide(num, denom, out=dist, where=valid)
-
-    dist[~valid] = np.float32(1.0e6) * npix
-
-    center_flat = (  # int
-        (win_shape[0] // 2) * win_shape[1] + (win_shape[1] // 2)
-    )
-
-    mask_indices = np.flatnonzero(win_mask)
-    center_matches = np.where(mask_indices == center_flat)[0]
-    if center_matches.size:
-        center_idx = center_matches[0]
-        dist[:, :, center_idx] = np.float32(-1.0e6)
-
-    # Weights | Eq. 8
-    weights = np.maximum(dist, 0.0, dtype=np.float32)
-    weights = np.exp(-weights / (np.float32(lamda) ** 2)).astype(np.float32)
-
-    weights /= weights.sum(
-        axis=2,
-        keepdims=True,
-        dtype=np.float32,
-    )
-
-    pats[:, :, ~signal_mask] = np.sum(
-        neigh * weights[..., None],
-        axis=2,
-        dtype=np.float32,
-    )
+    # Keep masked-out pixels as they were
+    averaged[..., signal_mask] = patterns[..., signal_mask]
 
     rescaled_patterns = _rescale_neighbour_averaged_patterns(
-        patterns=pats,
+        patterns=averaged,
         window_sums=np.ones((nrows, ncols)),
         dtype_out=dtype_out,
         omin=omin,

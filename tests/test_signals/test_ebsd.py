@@ -20,6 +20,7 @@
 import logging
 import re
 
+import dask
 import dask.array as da
 import hyperspy.api as hs
 import matplotlib.pyplot as plt
@@ -29,6 +30,7 @@ from scipy.ndimage import correlate
 from skimage.exposure import rescale_intensity
 
 import kikuchipy as kp
+from kikuchipy.pattern.chunk import _rescale_neighbour_averaged_patterns
 
 
 class TestEBSD:
@@ -1694,189 +1696,202 @@ class TestAverageNeighbourPatternsEBSD:
         assert isinstance(s4, kp.signals.EBSD)
 
 
+@pytest.mark.skipif_pyebsdindex_not_installed
 class TestAverageNonLocalNeighbourPatternsEBSD:
     # fmt: off
     @pytest.mark.parametrize(
-        "window, window_shape, sigma, lamda, lazy, answer, kwargs",
+        "sigma, lamda, lazy, answer",
         [
             (
-                "circular",
-                (3, 3),
                 np.ones((3, 3)),
                 1,
                 False,
-                np.array(
-                    [
-                        182, 218, 182, 255, 218, 182, 218, 36, 0, 255, 198, 226, 198, 0,
-                        226, 226, 198, 169, 0, 84, 84, 141, 56, 255, 84, 84, 255, 254,
-                        0, 218, 182, 109, 254, 255, 35, 35, 113, 0, 255, 0, 28, 0, 56,
-                        56, 141, 255, 191, 0, 127, 223, 223, 223, 191, 0, 170, 42, 255,
-                        127, 169, 0, 42, 42, 0, 141, 255, 226, 113, 170, 0, 56, 255, 56,
-                        255, 72, 36, 145, 109, 145, 0, 109, 254,
-                    ]
-                ),
-                None,
+                [
+                    183, 217, 182, 255, 218, 183, 219,  36,   0, 255, 198, 226, 198,
+                      0, 226, 226, 198, 169,   0,  84,  84, 141,  56, 254,  84,  84,
+                    255, 254,   0, 218, 182, 109, 254, 255,  35,  35, 113,   0, 254,
+                      1,  29,   0,  56,  56, 140, 255, 191,   0, 127, 223, 223, 223,
+                    191,   0, 168,  41, 255, 125, 167,   0,  42,  42,   2, 141, 255,
+                    226, 113, 170,   0,  56, 254,  56, 254,  72,  36, 145, 109, 145,
+                      0, 109, 254,
+                ],
             ),
             (
-                "rectangular",
-                (2, 3),
                 None,
                 None,
                 False,
-                np.array(
-                    [
-                        197, 219, 190, 255, 172, 190, 226, 42, 0, 211, 192, 208, 217, 0,
-                        255, 218, 142, 152, 0, 77, 82, 135, 19, 255, 82, 77, 246, 244,
-                        105, 219, 225, 107, 233, 254, 26, 0, 115, 0, 255, 14, 18, 27,
-                        68, 50, 143, 254, 187, 0, 127, 184, 236, 224, 187, 2, 155, 23,
-                        255, 91, 128, 0, 46, 40, 31, 144, 254, 224, 112, 170, 0, 55,
-                        255, 55, 255, 72, 0, 121, 113, 144, 14, 107, 192,
-                    ]
-                ),
-                None,
+                [
+                    255, 121, 146, 197, 143, 236, 230,  66,   0, 254,  71, 137, 168,
+                      0, 232, 167,  66,  80,  89,  45,  73, 143,   0, 255,  62,  46,
+                    233, 255,  92, 163, 198,  54, 240, 225,  30,   0, 128,   0, 254,
+                     34,  47,  12,  51,  41, 108, 255, 160,  81, 180, 163, 227, 218,
+                    103,   0, 146,  19, 255,  78, 107,   0,  50,  25,  35, 147, 255,
+                    225, 113, 153,   0,  56, 249,  44, 242,  72,  73, 169,   0, 255,
+                     89,  82, 202,
+                ],
             ),
             (
-                "gaussian",
-                (3, 3),
                 None,
                 1,
                 True,
-                np.array(
-                    [
-                        218, 174, 206, 255, 190, 216, 246, 32, 0, 254, 205, 232, 212,
-                        0, 243, 234, 190, 170, 0, 82, 83, 139, 45, 255, 84, 82, 251,
-                        241, 56, 213, 212, 141, 240, 255, 13, 0, 115, 0, 255, 1, 27, 2,
-                        58, 56, 140, 255, 186, 0, 128, 218, 221, 214, 187, 9, 170, 42,
-                        255, 127, 169, 0, 42, 42, 0, 141, 254, 226, 113, 169, 0, 56,
-                        255, 56, 255, 71, 28, 141, 108, 145, 0, 107, 245,
-                    ]
-                ),
-                {"std": 0.03},  # standard deviation
+                [
+                    255, 131, 155, 208, 167, 242, 249,  70,   0, 255,  81, 156, 171,
+                      0, 226, 179,  85,  97,  24,  40,  46, 128,   0, 249,  37,  45,
+                    255, 255, 106, 188, 213,  72, 240, 244,  37,   0, 121,   2, 254,
+                     19,  47,   0,  51,  49, 116, 255, 186,  76, 182, 200, 228, 232,
+                    127,   0, 151,  29, 255,  89, 125,   0,  48,  40,  37, 142, 255,
+                    226, 113, 166,   0,  56, 254,  54, 254,  72,  58, 169,   0, 239,
+                     52,  96, 251,
+                ],
             ),
         ],
     )
     # fmt: on
     def test_average_non_local_neighbour_patterns(
-        self,
-        dummy_signal,
-        window,
-        window_shape,
-        sigma,
-        lamda,
-        lazy,
-        answer,
-        kwargs,
+        self, dummy_signal, sigma, lamda, lazy, answer
     ):
-        """Test averaging with different windows and parameters."""
         if lazy:
             dummy_signal = dummy_signal.as_lazy()
 
-        if kwargs is None:
-            dummy_signal.average_non_local_neighbour_patterns(
-                window=window,
-                window_shape=window_shape,
-                sigma=sigma,
-                lamda=lamda,
-                show_progressbar=True,
-            )
+        dummy_signal.average_non_local_neighbour_patterns(
+            search_radius=1, sigma=sigma, lamda=lamda, show_progressbar=True
+        )
 
-        else:
-            dummy_signal.average_non_local_neighbour_patterns(
-                window=window,
-                window_shape=window_shape,
-                sigma=sigma,
-                lamda=lamda,
-                **kwargs,
-            )
-
-        d = dummy_signal.data
         if lazy:
-            d = d.compute()
+            dummy_signal.compute()
 
-        answer = answer.reshape((3, 3, 3, 3)).astype(np.uint8)
+        answer = np.array(answer, dtype=np.uint8).reshape((3, 3, 3, 3))
         assert np.allclose(dummy_signal.data, answer, atol=1)
         assert dummy_signal.data.dtype == answer.dtype
 
-    def test_average_non_local_neighbour_patterns_no_averaging(self, dummy_signal):
-        answer = dummy_signal.data.copy()
-        with pytest.warns(UserWarning, match="A window of shape .* was "):
+    def test_invalid_search_radius_raises(self, dummy_signal):
+        with pytest.raises(ValueError, match="`search_radius` must be a positive "):
+            dummy_signal.average_non_local_neighbour_patterns(search_radius=0)
+
+    def test_search_window_larger_than_scan_raises(self, dummy_signal):
+        with pytest.raises(ValueError, match=r"The search window of shape \(5, 5\) "):
+            dummy_signal.average_non_local_neighbour_patterns(search_radius=2)
+
+    def test_one_nav_dim_raises(self, dummy_signal):
+        with pytest.raises(ValueError, match="Non-local pattern averaging requires "):
+            dummy_signal.inav[:, 0].average_non_local_neighbour_patterns(1)
+
+    def test_invalid_sigma_shape_raises(self, dummy_signal):
+        with pytest.raises(ValueError, match=r"The sigma shape \(3, 2\) must be "):
+            dummy_signal.average_non_local_neighbour_patterns(1, np.ones((3, 2)))
+
+    def test_signal_mask(self, dummy_signal):
+        with pytest.raises(ValueError, match=r"The signal mask shape \(3, 2\) must "):
             dummy_signal.average_non_local_neighbour_patterns(
-                window="rectangular", window_shape=(1, 1)
+                1, signal_mask=np.zeros((3, 2), dtype=bool)
             )
-        assert np.allclose(dummy_signal.data, answer)
-        assert dummy_signal.data.dtype == answer.dtype
 
-    def test_average_non_local_neighbour_patterns_one_nav_dim(self, dummy_signal):
-        # Test that rows not included are also not averaged
-        dummy_signal.inav[:, 0].average_non_local_neighbour_patterns(window_shape=(3,))
-        # fmt: off
-        answer = np.array(
-            [
-                217, 220, 201, 255, 113, 201, 236,  49,   0, 186, 189, 192, 233,
-                  0, 255, 215,  74,  89,   0,  75,  81, 133,   4, 255,  81,  75,
-                243,   8,   1,   7,   6,   4,   8,   8,   2,   2,   4,   0,   9,
-                  0,   1,   0,   2,   2,   5,   8,   6,   0,   4,   7,   7,   7,
-                  6,   0,   4,   1,   6,   3,   4,   0,   1,   1,   0,   5,   9,
-                  8,   4,   6,   0,   2,   9,   2,   9,   4,   3,   6,   5,   6,
-                  2,   5,   9,
-            ],
-            dtype=np.uint8
-        ).reshape(dummy_signal.axes_manager.shape)
-        # fmt: on
-        assert np.allclose(dummy_signal.data, answer, atol=1)
-        assert dummy_signal.data.dtype == answer.dtype
+        with pytest.raises(ValueError, match="A signal mask excluding all pixels "):
+            dummy_signal.average_non_local_neighbour_patterns(
+                1, signal_mask=np.ones((3, 3), dtype=bool)
+            )
 
-    def test_average_non_local_neighbour_patterns_window_1d(self, dummy_signal):
-        dummy_signal.average_non_local_neighbour_patterns(window_shape=(3,))
-        # fmt: off
-        # One pattern per line
-        answer = np.array(
-            [
-                226, 155, 212, 254, 198, 226, 254,  28,   0, 255, 198, 226, 198,
-                  0, 226, 226, 198, 170,   0,  84,  84, 141,  56, 254,  84,  84,
-                254, 233, 106, 212, 233, 170, 233, 255,  21,   0, 113,   0, 255,
-                  0,  27,   0,  56,  56, 141, 254, 185,   0, 127, 217, 220, 212,
-                187,  10, 170,  42, 255, 127, 169,   0,  42,  42,   0, 141, 254,
-                226, 113, 169,   0,  56, 255,  56, 254,  71,  29, 142, 108, 145,
-                  0, 107, 246
-            ],
-            dtype=np.uint8
-        ).reshape(dummy_signal.axes_manager.shape)
-        # fmt: on
-        assert np.allclose(dummy_signal.data, answer, atol=1)
-        assert dummy_signal.data.dtype == answer.dtype
+    @pytest.mark.parametrize(
+        "pass_sigma, lamda", [(True, 0.9), (False, 0.9), (False, None)]
+    )
+    def test_lazy_chunking_and_threads(self, pass_sigma, lamda):
+        """Result does not depend on chunking, also when sigma and lamda
+        are estimated, and computing chunks in parallel threads does not
+        crash Numba.
+        """
+        rng = np.random.default_rng(42)
+        data = rng.integers(0, 255, (55, 75, 6, 6), dtype=np.uint8)
+        # Saturated pixels in one chunk only
+        data[0, 0, 0] = 255
+        if pass_sigma:
+            sigma = rng.uniform(5, 15, (55, 75))
+        else:
+            sigma = None
 
-    def test_average_non_local_neighbour_patterns_pass_window(self, dummy_signal):
-        w = kp.filters.Window()
-        dummy_signal.average_non_local_neighbour_patterns(w)
-        # fmt: off
-        # One pattern per line
-        answer = np.array(
-            [
-                217, 173, 205, 255, 194, 215, 246,  31,   0, 255, 202, 230, 207,
-                  0, 236, 231, 192, 169,   0,  83,  84, 140,  49, 255,  84,  83,
-                253, 240,  56, 212, 212, 141, 240, 254,  14,   0, 113,   0, 255,
-                  0,  27,   0,  57,  56, 141, 255, 188,   0, 127, 220, 221, 217,
-                189,   5, 170,  42, 255, 127, 169,   0,  42,  42,   0, 141, 254,
-                226, 113, 169,   0,  56, 255,  56, 255,  72,  31, 143, 109, 145,
-                  0, 108, 249
-            ],
-            dtype=np.uint8
-        ).reshape(dummy_signal.axes_manager.shape)
-        # fmt: on
-        assert np.allclose(dummy_signal.data, answer, atol=1)
-        assert dummy_signal.data.dtype == answer.dtype
+        # Only one chunk
+        s = kp.signals.EBSD(data)
+        s2 = s.average_non_local_neighbour_patterns(
+            sigma=sigma, lamda=lamda, inplace=False
+        )
 
-    def test_average_non_local_neighbour_patterns_lazy(self):
+        # Some chunks are smaller than the search radius
         chunks = ((3, 3, 4, 3, 4, 3, 4, 3, 3, 4, 3, 4, 3, 4, 3, 4), (75,), (6,), (6,))
-        s = kp.signals.LazyEBSD(da.zeros((55, 75, 6, 6), chunks=chunks, dtype=np.uint8))
-        s.average_non_local_neighbour_patterns()
-        s.compute()
+        s_lazy = kp.signals.LazyEBSD(da.from_array(data, chunks=chunks))
+        with dask.config.set(scheduler="threads", num_workers=4):
+            s_lazy.average_non_local_neighbour_patterns(sigma=sigma, lamda=lamda)
+            assert s_lazy.data.chunks == chunks
+            s_lazy.compute()
+
+        assert np.array_equal(s_lazy.data, s2.data)
+
+    def test_estimate_sigma_and_distances(self):
+        """Sigma and distances estimated chunk by chunk are equal to
+        those from PyEBSDIndex for the whole scan at once.
+        """
+        from pyebsdindex.nlpar_cpu import NLPAR
+
+        from kikuchipy.pattern._nlpar import _estimate_sigma_and_distances
+
+        rng = np.random.default_rng(42)
+        data = rng.integers(0, 200, (12, 14, 8, 8), dtype=np.uint8)
+        # Saturated pixels in one chunk only
+        data[0, 0, 0] = 255
+        data[5, 9, 0, :4] = 230
+        signal_mask = np.zeros((8, 8), dtype=bool)
+        signal_mask[:, 0] = True
+
+        sigma, distances, _ = NLPAR.sigma_numba(
+            data.reshape(12 * 14, 64).astype(np.float32),
+            nn=1,
+            nrows=12,
+            ncols=14,
+            rowstartcount=np.array([0, 12]),
+            colstartcount=np.array([0, 14]),
+            indices=np.flatnonzero(~signal_mask).astype(np.int64),
+            saturation_protect=True,
+        )
+
+        dask_array = da.from_array(data, chunks=(4, 5, -1, -1))
+        sigma_and_distances = _estimate_sigma_and_distances(dask_array, signal_mask)
+        assert isinstance(sigma_and_distances, da.Array)
+        sigma_and_distances = sigma_and_distances.compute()
+        assert sigma_and_distances.shape == (12, 14, 10)
+
+        assert np.array_equal(sigma_and_distances[..., 0], sigma)
+        assert np.array_equal(sigma_and_distances[..., 1:], distances)
+
+    def test_lazy_sigma_estimation(self):
+        """Estimating sigma reads the patterns once to find the maximum
+        intensity, while averaging is deferred until computed.
+        """
+        n_reads = []
+
+        def count_reads(block):
+            n_reads.append(1)
+            return block
+
+        rng = np.random.default_rng(42)
+        data = rng.integers(0, 255, (20, 21, 6, 6), dtype=np.uint8)
+        dask_array = da.from_array(data, chunks=(10, 7, -1, -1))
+        n_chunks = dask_array.npartitions
+        # Pass meta so that Dask does not call the function to infer it
+        meta = np.array((), dtype=data.dtype)
+        s = kp.signals.LazyEBSD(dask_array.map_blocks(count_reads, meta=meta))
+
+        _ = s.average_non_local_neighbour_patterns(
+            sigma=np.ones((20, 21)), lamda=0.9, inplace=False, lazy_output=True
+        )
+        assert len(n_reads) == 0
+
+        _ = s.average_non_local_neighbour_patterns(
+            lamda=0.9, inplace=False, lazy_output=True
+        )
+        assert len(n_reads) == n_chunks
 
     def test_average_non_local_neighbour_patterns_inplace(self, dummy_signal):
         # Current signal is unaffected
         s2 = dummy_signal.deepcopy()
-        s3 = s2.average_non_local_neighbour_patterns(inplace=False)
+        s3 = s2.average_non_local_neighbour_patterns(1, inplace=False)
         assert np.allclose(dummy_signal.data, s2.data)
 
         # Custom properties carry over
@@ -1886,12 +1901,12 @@ class TestAverageNonLocalNeighbourPatternsEBSD:
         assert np.allclose(s3.xmap.rotations.data, dummy_signal.xmap.rotations.data)
 
         # Operating on current signal gives same result as output
-        s2.average_non_local_neighbour_patterns()
+        s2.average_non_local_neighbour_patterns(1)
         assert np.allclose(s3.data, s2.data)
 
         # Operating on lazy signal returns lazy signal
         s4 = dummy_signal.as_lazy()
-        s5 = s4.average_non_local_neighbour_patterns(inplace=False)
+        s5 = s4.average_non_local_neighbour_patterns(1, inplace=False)
         assert isinstance(s5, kp.signals.LazyEBSD)
         s5.compute()
         assert np.allclose(s5.data, s2.data)
@@ -1900,78 +1915,67 @@ class TestAverageNonLocalNeighbourPatternsEBSD:
         with pytest.raises(
             ValueError, match="`lazy_output=True` requires `inplace=False`"
         ):
-            _ = dummy_signal.average_non_local_neighbour_patterns(lazy_output=True)
+            _ = dummy_signal.average_non_local_neighbour_patterns(1, lazy_output=True)
 
         s2 = dummy_signal.average_non_local_neighbour_patterns(
-            inplace=False, lazy_output=True
+            1, inplace=False, lazy_output=True
         )
         assert isinstance(s2, kp.signals.LazyEBSD)
 
         s3 = dummy_signal.as_lazy()
-        s4 = s3.average_non_local_neighbour_patterns(inplace=False, lazy_output=False)
+        s4 = s3.average_non_local_neighbour_patterns(
+            1, inplace=False, lazy_output=False
+        )
         assert isinstance(s4, kp.signals.EBSD)
 
-
-@pytest.mark.skipif_pyebsdindex_not_installed
-class TestAverageNonLocalPatternsEBSDAndPyEBSDIndexNLPAR:
-    def test_average_non_local_patterns_pyebsdindex_nlpar(self):
-        from pyebsdindex.nlpar import NLPAR
-
-        nlpar = getattr(NLPAR, "nlpar_nb")
+    @pytest.mark.parametrize("search_radius", [1, 3])
+    def test_equal_to_pyebsdindex_nlpar(self, search_radius):
+        """Output is equal to PyEBSDIndex' NLPAR kernel on the whole
+        scan, including the scan edges.
+        """
+        from pyebsdindex.nlpar_cpu import NLPAR
 
         s = kp.data.nickel_ebsd_large()
         s.remove_static_background()
         s.remove_dynamic_background()
+        nrows, ncols, h, w = s.data.shape
 
-        dtype = s.data.dtype
-        dtype_out = dtype
-        s.rescale_intensity(out_range=(0, 1), dtype_out=np.float32)
+        signal_mask = ~kp.filters.Window("circular", shape=(h, w)).astype(bool)
+        sigma = np.random.default_rng(0).uniform(5, 15, (nrows, ncols))
+        lamda = 0.9
 
-        signal_mask = ~kp.filters.Window(
-            "circular", shape=s.axes_manager.signal_shape[::-1]
-        ).astype(bool)
-
-        # As detector edges are handled differently:
-        s.data *= ~signal_mask
-
-        indices_in = np.flatnonzero(~signal_mask.ravel())
-
-        nrows, ncols = s.axes_manager.navigation_shape[::-1]
-
-        s.rescale_intensity(out_range=(0, 1), dtype_out=np.float32)
-
-        patterns = s.deepcopy().data.reshape(s.axes_manager.navigation_size, -1)
-        sigma = np.std(patterns.reshape(s.data.shape), ddof=0, axis=(-2, -1))
-
-        lamda = 1.0
-
-        out = nlpar(
-            data=patterns,
-            lam=lamda,
-            sr=1,
-            dthresh=0.0,
-            sigma=sigma,
-            nrows=nrows,
-            ncols=ncols,
-            calclim=np.array([0, 0, ncols, nrows]),
-            indices_in=indices_in,
+        out = NLPAR.nlpar_nb(
+            data=s.data.reshape(nrows * ncols, h * w).astype(np.float32),
+            lam=np.float32(lamda),
+            sr=np.int64(search_radius),
+            dthresh=np.float32(0),
+            sigma=sigma.astype(np.float32),
+            nrows=np.int64(nrows),
+            ncols=np.int64(ncols),
+            calclim=np.array([0, 0, ncols, nrows], dtype=np.int64),
+            indices_in=np.flatnonzero(~signal_mask).astype(np.int64),
             saturation_protect=False,
-            diff_offset=0.0,
+            diff_offset=np.float32(0),
+        )
+        out = out.reshape(s.data.shape)
+        out[..., signal_mask] = s.data[..., signal_mask]
+        out = _rescale_neighbour_averaged_patterns(
+            out, np.ones((nrows, ncols)), s.data.dtype, 0, 255
         )
 
-        out = kp.signals.EBSD(out.reshape(s.data.shape))
-        out.rescale_intensity(dtype_out=dtype_out)
-
         s.average_non_local_neighbour_patterns(
-            window="rectangular",
-            window_shape=(3, 3),
+            search_radius=search_radius,
             sigma=sigma,
             lamda=lamda,
             signal_mask=signal_mask,
         )
-        s.rescale_intensity(dtype_out=dtype_out)
-        # Due to edges being handled differently
-        assert np.allclose(out.data[1:-1, 1:-1], s.data[1:-1, 1:-1], atol=1)
+        assert np.array_equal(s.data, out)
+
+
+@pytest.mark.skipif_pyebsdindex_installed
+def test_average_non_local_neighbour_patterns_requires_pyebsdindex(dummy_signal):
+    with pytest.raises(ImportError, match="Non-local pattern averaging requires "):
+        dummy_signal.average_non_local_neighbour_patterns()
 
 
 class TestVirtualBackscatterElectronImaging:
