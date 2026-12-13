@@ -14,6 +14,25 @@ List entries are sorted in descending chronological order. Contributors to each 
 were listed in alphabetical order by first name until version 0.7.0.
 
 
+Unreleased
+==========
+
+Added
+-----
+
+Fixed
+-----
+
+Changed
+-------
+
+Removed
+-------
+
+Deprecated
+----------
+
+
 0.15.0 (2026-12-13)
 ===================
 
@@ -44,9 +63,6 @@ Changed
   learning results instead of 32-bit floats by default.
   The model signal keeps a copy of the learning results, like in HyperSpy.
   (`#850 <https://github.com/pyxem/kikuchipy/pull/850>`_)
-
-Removed
--------
 
 Deprecated
 ----------
