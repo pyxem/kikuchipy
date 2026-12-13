@@ -13,16 +13,63 @@ its best to adhere to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>
 List entries are sorted in descending chronological order. Contributors to each release
 were listed in alphabetical order by first name until version 0.7.0.
 
+
+0.15.0 (2026-12-13)
+===================
+
+Added
+-----
+- ``EBSD.get_decomposition_model()`` accepts the ``chunks`` and ``lazy_output``
+  parameters from HyperSpy's method, so that the model signal can be lazy also when the
+  signal is not.
+  (`#850 <https://github.com/pyxem/kikuchipy/pull/850>`_)
+- Non-local neighbour pattern averaging (often called NLPAR) via PyEBSDIndex, which is
+  described in :cite:`brewick2019nlpar`.
+  (`#824 <https://github.com/pyxem/kikuchipy/pull/824>`_)
+
+Fixed
+-----
+- ``LazyEBSD.get_decomposition_model_write()`` now adds back the mean subtracted in the
+  decomposition, e.g. with lazy PCA, to the model signal.
+  (`#850 <https://github.com/pyxem/kikuchipy/pull/850>`_)
+- ``EBSD.get_decomposition_model()`` no longer modifies the signal's learning results
+  temporarily, and ``dtype_out`` is respected for lazy signals.
+  (`#850 <https://github.com/pyxem/kikuchipy/pull/850>`_)
+
+Changed
+-------
+- Minimal version of HyperSpy is 2.5 and of Dask is 2024.12.0.
+  (`#850 <https://github.com/pyxem/kikuchipy/pull/850>`_)
+- ``EBSD.get_decomposition_model()`` returns a model signal with the data type of the
+  learning results instead of 32-bit floats by default.
+  The model signal keeps a copy of the learning results, like in HyperSpy.
+  (`#850 <https://github.com/pyxem/kikuchipy/pull/850>`_)
+
+Removed
+-------
+
+Deprecated
+----------
+- Parameter ``dtype_out`` in ``EBSD.get_decomposition_model()``.
+  It will be removed in version 0.17.
+  Use ``change_dtype()`` on the returned model signal instead.
+  (`#850 <https://github.com/pyxem/kikuchipy/pull/850>`_)
+- ``LazyEBSD.get_decomposition_model_write()``.
+  It will be removed in version 0.17. Use ``get_decomposition_model(lazy_output=True)``,
+  ``rescale_intensity()`` and ``save()`` instead.
+  (`#850 <https://github.com/pyxem/kikuchipy/pull/850>`_)
+
+
 0.14.2 (2026-11-14)
 ===================
 
 Changed
 -------
-- Improved how NORDIF patterns are written to file.
+- Improved how EBSD patterns are written to a NORDIF file.
   (`#847 <https://github.com/pyxem/kikuchipy/pull/847>`_)
 
 
-0.14.1 (2026-11-10)
+0.14.1 (2026-11-13)
 ===================
 
 Fixed

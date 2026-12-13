@@ -30,8 +30,8 @@ import warnings
 
 import dask
 import dask.array as da
+from dask.array.overlap import ensure_minimum_chunksize
 from dask.diagnostics.progress import ProgressBar
-from h5py import File
 import hyperspy.api as hs
 from hyperspy.axes import AxesManager
 from hyperspy.roi import BaseInteractiveROI
@@ -43,7 +43,7 @@ from scipy.ndimage import correlate, gaussian_filter
 from skimage.util.dtype import dtype_range
 
 from kikuchipy._constants import pyopencl_context_available, verify_dependency_or_raise
-from kikuchipy._utils.hyperspy_utils import LearningResults
+from kikuchipy._utils.deprecated import deprecated, deprecated_argument
 from kikuchipy.detectors._ebsd_detector import EBSDDetector
 from kikuchipy.filters.fft_barnes import _fft_filter, _fft_filter_setup
 from kikuchipy.filters.window import Window
@@ -67,6 +67,7 @@ from kikuchipy.indexing.similarity_metrics._normalized_dot_product import (
 )
 from kikuchipy.indexing.similarity_metrics._similarity_metric import SimilarityMetric
 from kikuchipy.io._io import _save
+from kikuchipy.pattern._non_local_averaging import _average_non_local_neighbour_patterns
 from kikuchipy.pattern._pattern import (
     FILTER_DOMAIN,
     REMOVAL_OPERATION,
@@ -89,8 +90,6 @@ from kikuchipy.signals.util._crystal_map import (
 )
 from kikuchipy.signals.util._dask import (
     _get_chunk_overlap_depth,
-    _rechunk_learning_results,
-    _update_learning_results,
     get_chunking,
     get_dask_array,
 )
@@ -1112,6 +1111,240 @@ class EBSD(KikuchipySignal2D):
         if s_out:
             return s_out
 
+    def average_non_local_neighbour_patterns(
+        self,
+        search_radius: int = 3,
+        sigma: np.ndarray | da.Array | None = None,
+        lamda: float | None = 0.9,
+        signal_mask: np.ndarray | None = None,
+        show_progressbar: bool | None = None,
+        inplace: bool = True,
+        lazy_output: bool | None = None,
+        dask_config_kwargs: dict | None = None,
+    ) -> None | EBSD | LazyEBSD:
+        """Average patterns with similar patterns within a search window
+        :cite:`brewick2019nlpar`.
+
+        Each pattern is replaced by a weighted average of the patterns
+        in a square search window centered on the pattern. The weight of
+        each pattern decreases with its distance to the center pattern,
+        normalized by the noise (*sigma*) of the two patterns. How fast
+        the weights decrease is controlled by *lamda*. Resulting pattern
+        intensities are rescaled to fill the input patterns' data type
+        range individually.
+
+        This method uses the non-local pattern averaging (NLPAR) CPU
+        implementation in :mod:`pyebsdindex`.
+
+        Parameters
+        ----------
+        search_radius
+            Search radius in number of patterns. The search window is a
+            square of shape (2 * search_radius + 1,) * 2. Default is 3,
+            giving a window of shape (7, 7). Near the scan edges, the
+            window is shifted inwards so that it stays inside the scan.
+        sigma
+            Standard deviation of the noise of each pattern, of the same
+            shape as the navigation shape. If not given, it is estimated
+            from the difference between each pattern and its most
+            similar nearest neighbour (see *Notes*).
+        lamda
+            Parameter controlling the averaging weight decay. Higher
+            values give more averaging. If not given, an optimized value
+            is estimated using PyEBSDIndex' implementation. Default is
+            0.9.
+        signal_mask
+            A boolean mask of the detector/signal shape, where pixels
+            equal to True are not used in the calculations and are not
+            averaged. If not given, all pixels are used.
+        show_progressbar
+            Whether to show a progressbar. If not given, the value of
+            :obj:`hyperspy.api.preferences.General.show_progressbar`
+            is used.
+        inplace
+            Whether to operate on the current signal or return a new
+            one. Default is True.
+        lazy_output
+            Whether the returned signal is lazy. If not given this
+            follows from the current signal. Can only be True if
+            *inplace* is False.
+        dask_config_kwargs
+            Keyword arguments passed to :func:`dask.config.set` when
+            computing the averaged patterns. Not used if the output is
+            lazy.
+
+        Returns
+        -------
+        s_out
+            Averaged signal, returned if *inplace* is False. Whether it
+            is lazy is determined from *lazy_output*.
+
+        Raises
+        ------
+        ValueError
+            If the signal does not have two navigation dimensions, if it
+            excludes all pixels, or if the search window is larger than
+            the scan.
+
+        See Also
+        --------
+        average_neighbour_patterns
+
+        Notes
+        -----
+        Requires PyEBSDIndex.
+
+        If *sigma* is not given, it is estimated chunk by chunk. Pixels
+        with an intensity of at least 99.61% of the maximum intensity of
+        all patterns are then excluded. This maximum is computed
+        immediately, also for a lazy signal.
+
+        If *lamda* is not given, sigma and the distances needed to
+        optimize lamda are computed immediately, also for a lazy
+        signal. Only ten values per pattern are kept in memory.
+
+        The averaging is computed in parallel over patterns by Numba,
+        one chunk at a time.
+        """
+        verify_dependency_or_raise("pyebsdindex", "Non-local pattern averaging")
+        from kikuchipy.pattern._non_local_averaging import (
+            _estimate_sigma_and_distances,
+            _optimise_lambda,
+        )
+
+        if lazy_output and inplace:
+            raise ValueError("`lazy_output=True` requires `inplace=False`")
+
+        if search_radius < 1:
+            raise ValueError("`search_radius` must be a positive integer")
+        search_radius = int(search_radius)
+
+        if self.axes_manager.navigation_dimension != 2:
+            raise ValueError(
+                "Non-local pattern averaging requires a signal with two navigation "
+                "dimensions"
+            )
+
+        nav_shape = self._navigation_shape_rc
+        window_size = 2 * search_radius + 1
+        if min(nav_shape) < window_size:
+            raise ValueError(
+                f"The search window of shape {(window_size,) * 2} given by "
+                f"`search_radius={search_radius}` is larger than the navigation shape "
+                f"{nav_shape}. Reduce the search radius."
+            )
+
+        sig_shape = self._signal_shape_rc
+        if signal_mask is None:
+            signal_mask = np.zeros(sig_shape, dtype=bool)
+        else:
+            signal_mask = np.asarray(signal_mask, dtype=bool)
+            if signal_mask.shape != sig_shape:
+                raise ValueError(
+                    f"The signal mask shape {signal_mask.shape} must be identical to "
+                    f"the signal shape {sig_shape}"
+                )
+            if signal_mask.all():
+                raise ValueError("A signal mask excluding all pixels was passed")
+
+        if sigma is not None:
+            if not isinstance(sigma, da.Array):
+                sigma = np.asarray(sigma, dtype=np.float32)
+            if sigma.shape != nav_shape:
+                raise ValueError(
+                    f"The sigma shape {sigma.shape} must be identical to the "
+                    f"signal's navigation shape {nav_shape}"
+                )
+
+        register_pbar = show_progressbar or (
+            show_progressbar is None and hs.preferences.General.show_progressbar
+        )
+        if dask_config_kwargs is None:
+            dask_config_kwargs = {}
+
+        # Create dask array of signal patterns and do processing on this
+        if self._lazy:
+            old_chunks = self.data.chunks
+        dask_array = get_dask_array(signal=self, chunk_bytes=8e6, rechunk=True)
+
+        # Near the scan edges, the search window is shifted inwards. For
+        # the result to be independent of chunking, each chunk must
+        # therefore, with its overlap, be at least as large as the
+        # window. The scan itself is at least as large as the window
+        # (checked above).
+        nav_chunks = []
+        for chunks_i in dask_array.chunks[:2]:
+            nav_chunks.append(ensure_minimum_chunksize(search_radius + 1, chunks_i))
+        dask_array = dask_array.rechunk(tuple(nav_chunks) + (-1, -1))
+
+        if sigma is None or lamda is None:
+            # Lazy array of sigma and the normalized distances to
+            # nearest neighbours, used to optimize lambda
+            sigma_and_distances = _estimate_sigma_and_distances(dask_array, signal_mask)
+
+            if lamda is None:
+                # All distances are needed in memory to optimize lambda
+                if register_pbar:
+                    pbar = ProgressBar()
+                    pbar.register()
+                with dask.config.set(**dask_config_kwargs):
+                    sigma_and_distances = sigma_and_distances.compute()
+                if register_pbar:
+                    pbar.unregister()
+                lamda = np.median(_optimise_lambda(sigma_and_distances[..., 1:]))
+
+            if sigma is None:
+                sigma = sigma_and_distances[..., 0]
+        lamda = float(lamda)
+
+        sigma = da.asarray(sigma, dtype=np.float32)[:, :, None, None]
+        sigma = sigma.rechunk(dask_array.chunks[:2] + (1, 1))
+
+        dtype_out = self.data.dtype
+        omin, omax = dtype_range[dtype_out.type]
+
+        averaged_patterns = da.overlap.map_overlap(
+            _average_non_local_neighbour_patterns,
+            dask_array,
+            sigma,
+            lamda=lamda,
+            search_radius=search_radius,
+            signal_mask=signal_mask,
+            dtype_out=dtype_out,
+            omin=omin,
+            omax=omax,
+            dtype=dtype_out,
+            depth={0: search_radius, 1: search_radius, 2: 0, 3: 0},
+            boundary="none",
+        )
+
+        return_lazy = lazy_output or (lazy_output is None and self._lazy)
+        if not return_lazy and register_pbar:
+            pbar = ProgressBar()
+            pbar.register()
+
+        if inplace:
+            if not return_lazy:
+                with dask.config.set(**dask_config_kwargs):
+                    averaged_patterns.store(self.data, compute=True)
+            else:
+                averaged_patterns = averaged_patterns.rechunk(old_chunks)
+                self.data = averaged_patterns
+            s_out = None
+        else:
+            s_out = LazyEBSD(averaged_patterns, **self._get_custom_attributes())
+            if not return_lazy:
+                with dask.config.set(**dask_config_kwargs):
+                    s_out.compute()
+
+        gc.collect()
+
+        if not return_lazy and register_pbar:
+            pbar.unregister()
+
+        if s_out:
+            return s_out
+
     def downsample(
         self,
         factor: int,
@@ -1872,7 +2105,7 @@ class EBSD(KikuchipySignal2D):
             Number of dictionary patterns to compare to all experimental
             patterns in each indexing iteration. If not given, and the
             dictionary is a ``LazyEBSD`` signal, it is equal to the
-            chunk size of the first pattern array axis, while if if is
+            chunk size of the first pattern array axis, while if it is
             an ``EBSD`` signal, it is set equal to the number of
             dictionary patterns, yielding only one iteration. This
             parameter can be increased to use less memory during
@@ -2672,22 +2905,22 @@ class EBSD(KikuchipySignal2D):
             return
         _save(fname, self, overwrite=overwrite, **kwargs)
 
+    # TODO: Remove overwritten method once 0.17 is released
+    @deprecated_argument(
+        "dtype_out", since="0.15", removal="0.17", alternative="change_dtype()"
+    )
     def get_decomposition_model(
         self,
         components: int | list[int] | None = None,
-        dtype_out: str | np.dtype | type = "float32",
+        dtype_out: str | np.dtype | type | None = None,
+        chunks: str | int | tuple = "auto",
+        lazy_output: bool | None = None,
     ) -> EBSD | LazyEBSD:
-        """Get the model signal generated with the selected number of
+        """Return the model signal generated with the selected number of
         principal components from a decomposition.
 
         Calls HyperSpy's
-        :meth:`~hyperspy.learn.mva.MVA.get_decomposition_model`.
-        Learning results are preconditioned before this call, doing the
-        following:
-
-        1. Set :class:`numpy.dtype` to desired ``dtype_out``.
-        2. Remove unwanted components.
-        3. Rechunk to suitable chunks if :class:`~dask.array.Array`.
+        :meth:`~hyperspy.api.signals.BaseSignal.get_decomposition_model`.
 
         Parameters
         ----------
@@ -2697,38 +2930,47 @@ class EBSD(KikuchipySignal2D):
             0-given ``int``. If list of ``ints``, rebuilds signal from
             only ``components`` in given list.
         dtype_out
-            Data type to cast learning results to (default is
-            ``"float32``). Note that HyperSpy casts to ``"float64"``.
+            Data type of the model signal. If not given (default), the
+            data type is determined by the learning results.
+
+            .. deprecated:: 0.15
+               ``dtype_out`` is deprecated and will be removed in
+               version 0.17. Use ``change_dtype()`` on the returned
+               model signal instead. To avoid holding the model in
+               memory with the learning results' data type, pass
+               ``lazy_output=True``, change the data type, and then
+               compute the model.
+        chunks
+            Chunking of the model signal data if it is lazy. Passed on
+            to HyperSpy.
+        lazy_output
+            Whether the returned model signal is lazy. If not given
+            (default), the model signal is lazy if this signal is lazy.
 
         Returns
         -------
         s_model
             Model signal.
+
+        Notes
+        -----
+        The returned signal keeps a copy of the learning results.
         """
-        # Keep original results to revert back after updating
-        factors_orig = self.learning_results.factors.copy()
-        loadings_orig = self.learning_results.loadings.copy()
+        if dtype_out is None:
+            return super().get_decomposition_model(
+                components, chunks=chunks, lazy_output=lazy_output
+            )
 
-        # Change data type, keep desired components and rechunk if lazy
-        dtype_out = np.dtype(dtype_out)
-        (
-            self.learning_results.factors,
-            self.learning_results.loadings,
-        ) = _update_learning_results(
-            learning_results=self.learning_results,
-            dtype_out=dtype_out,
-            components=components,
+        # Change data type lazily, then compute if requested, to avoid
+        # holding the full model in memory with the learning results'
+        # data type
+        return_lazy = lazy_output or (lazy_output is None and self._lazy)
+        s_model = super().get_decomposition_model(
+            components, chunks=chunks, lazy_output=True
         )
-
-        # Call HyperSpy's function
-        s_model = super().get_decomposition_model()
-
-        # Revert learning results to original results
-        self.learning_results.factors = factors_orig
-        self.learning_results.loadings = loadings_orig
-
-        # Remove learning results from model signal
-        s_model.learning_results = LearningResults()
+        s_model.change_dtype(dtype_out)
+        if not return_lazy:
+            s_model.compute()
 
         return s_model
 
@@ -3207,6 +3449,8 @@ class LazyEBSD(LazyKikuchipySignal2D, EBSD):
     def compute(self, *args, **kwargs) -> None:
         super().compute(*args, **kwargs)
 
+    # TODO: Remove method once 0.17 is released
+    @deprecated(since="0.15", alternative="get_decomposition_model", removal="0.17")
     def get_decomposition_model_write(
         self,
         components: int | list[int] | None = None,
@@ -3229,11 +3473,10 @@ class LazyEBSD(LazyKikuchipySignal2D, EBSD):
             0-given ``int``. If list of ``int``, rebuilds signal from
             only ``components`` in given list.
         dtype_learn
-            Data type to set learning results to (default is
-            ``"float32"``) before multiplication.
+            Data type to set the model signal to (default is
+            ``"float32"``) before rescaling intensities.
         mbytes_chunk
-            Size of learning results chunks in MB, default is 100 MB as
-            suggested in the Dask documentation.
+            Not used.
         dir_out
             Directory to place output signal in.
         fname_out
@@ -3241,64 +3484,32 @@ class LazyEBSD(LazyKikuchipySignal2D, EBSD):
 
         Notes
         -----
-        Multiplying the learning results' factors and loadings in memory
-        to create the model signal cannot sometimes be done due to too
-        large matrices. Here, instead, learning results are written to
-        file, read into dask arrays and multiplied using
-        :func:`dask.array.matmul`, out of core.
+        The same can be achieved with a lazy model signal, which is
+        computed chunk by chunk when written to file:
+
+        >>> s_model = s.get_decomposition_model(
+        ...     components, lazy_output=True
+        ... )  # doctest: +SKIP
+        >>> s_model.rescale_intensity(
+        ...     relative=True, dtype_out=s.data.dtype
+        ... )  # doctest: +SKIP
+        >>> s_model.save("model.hspy")  # doctest: +SKIP
         """
-        dtype_learn = np.dtype(dtype_learn)
-
-        # Change data type, keep desired components and rechunk if lazy
-        factors, loadings = _update_learning_results(
-            self.learning_results, components=components, dtype_out=dtype_learn
-        )
-
-        # Write learning results to HDF5 file
         if dir_out is None:
             try:
                 dir_out = self.original_metadata.General.original_filepath
             except AttributeError:
                 raise AttributeError("Output directory has to be specified")
 
-        t_str = datetime.datetime.now().strftime("%y%m%d_%H%M%S")
-        file_learn = os.path.join(dir_out, "learn_" + t_str + ".h5")
-        with File(file_learn, mode="w") as f:
-            f.create_dataset(name="factors", data=factors)
-            f.create_dataset(name="loadings", data=loadings)
+        s_model = self.get_decomposition_model(components, lazy_output=True)
+        s_model.change_dtype(dtype_learn)
+        s_model.rescale_intensity(dtype_out=self.data.dtype, relative=True)
 
-        # Matrix multiplication
-        with File(file_learn) as f:
-            # Read learning results from HDF5 file
-            chunks = _rechunk_learning_results(
-                factors=factors, loadings=loadings, mbytes_chunk=mbytes_chunk
-            )
-            factors = da.from_array(f["factors"], chunks=chunks[0])
-            loadings = da.from_array(f["loadings"], chunks=chunks[1])
-
-            # Perform matrix multiplication
-            loadings = loadings.T
-            res = factors @ loadings
-            res = res.T  # Transpose
-
-            # Create new signal from result of matrix multiplication
-            s_model = self.deepcopy()
-            s_model.learning_results = LearningResults()
-            s_model.data = res.reshape(s_model.data.shape)
-            s_model.data = s_model.data.rechunk(chunks=(1, 1, -1, -1))
-
-            # Rescale intensities
-            s_model.rescale_intensity(dtype_out=self.data.dtype, relative=True)
-
-            # Write signal to file
-            if fname_out is None:
-                fname_out = "model_" + t_str
-            file_model = os.path.join(dir_out, fname_out)
-            s_model.save(file_model)
-
-        # Delete temporary files
-        os.remove(file_learn)
-        gc.collect()  # Don't sink
+        if fname_out is None:
+            t_str = datetime.datetime.now().strftime("%y%m%d_%H%M%S")
+            fname_out = "model_" + t_str
+        file_model = os.path.join(dir_out, fname_out)
+        s_model.save(file_model)
 
 
 def _update_custom_attributes(

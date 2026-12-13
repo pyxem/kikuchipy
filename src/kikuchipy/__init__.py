@@ -25,6 +25,7 @@ credits = [
     "Lars Andreas Hastad Lervik",
     "Ole Natlandsmyr",
     "Thomas G. Woodcock",
+    "Jørgen Sørhaug",
     "Tina Bergh",
     "Claire Griesbach",
     "Eric Prestat",
@@ -38,7 +39,7 @@ credits = [
     "Tijmen Vermeij",
 ]
 
-__version__ = "0.14.2"
+__version__ = "0.15.0"
 
 __getattr__, __dir__, __all__ = lazy_loader.attach_stub(__name__, __file__)
 
