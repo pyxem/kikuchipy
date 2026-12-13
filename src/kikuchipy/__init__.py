@@ -25,6 +25,7 @@ credits = [
     "Lars Andreas Hastad Lervik",
     "Ole Natlandsmyr",
     "Thomas G. Woodcock",
+    "Jørgen Sørhaug",
     "Tina Bergh",
     "Claire Griesbach",
     "Eric Prestat",
