@@ -13,8 +13,9 @@ its best to adhere to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>
 List entries are sorted in descending chronological order. Contributors to each release
 were listed in alphabetical order by first name until version 0.7.0.
 
-Unreleased
-==========
+
+0.15.0 (2026-12-13)
+===================
 
 Added
 -----
@@ -22,6 +23,9 @@ Added
   parameters from HyperSpy's method, so that the model signal can be lazy also when the
   signal is not.
   (`#850 <https://github.com/pyxem/kikuchipy/pull/850>`_)
+- Non-local neighbour pattern averaging (often called NLPAR) via PyEBSDIndex, which is
+  described in :cite:`brewick2019nlpar`.
+  (`#824 <https://github.com/pyxem/kikuchipy/pull/824>`_)
 
 Fixed
 -----
@@ -46,12 +50,13 @@ Removed
 
 Deprecated
 ----------
-- Parameter ``dtype_out`` in ``EBSD.get_decomposition_model()``. It will be removed in
-  version 0.17. Use ``change_dtype()`` on the returned model signal instead.
+- Parameter ``dtype_out`` in ``EBSD.get_decomposition_model()``.
+  It will be removed in version 0.17.
+  Use ``change_dtype()`` on the returned model signal instead.
   (`#850 <https://github.com/pyxem/kikuchipy/pull/850>`_)
-- ``LazyEBSD.get_decomposition_model_write()``. It will be removed in version 0.17. Use
-  ``get_decomposition_model(lazy_output=True)``, ``rescale_intensity()`` and ``save()``
-  instead.
+- ``LazyEBSD.get_decomposition_model_write()``.
+  It will be removed in version 0.17. Use ``get_decomposition_model(lazy_output=True)``,
+  ``rescale_intensity()`` and ``save()`` instead.
   (`#850 <https://github.com/pyxem/kikuchipy/pull/850>`_)
 
 
