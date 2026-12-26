@@ -1694,7 +1694,7 @@ class EBSDDetector:
             "fit_pc() assumes azimuthal and twist angles are zero when estimating"
             " sample_tilt, but"
         )
-        new_detector.sample_tilt = 90 - x_tilt_deg - new_detector.tilt
+        new_detector.sample_tilt = 90 - x_tilt_deg + new_detector.tilt
 
         if plot:
             if figure_kwargs is None:
