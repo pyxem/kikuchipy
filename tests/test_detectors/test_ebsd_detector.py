@@ -1046,13 +1046,14 @@ class TestFitPC:
         sample_tilt = 70
         sigma, theta = np.deg2rad([sample_tilt, tilt])
 
-        # Unit vectors (y, z) in the microscope reference frame, with y
-        # from the sample to the detector and z up. A positive detector
-        # tilt points the screen normal down, which moves features on
-        # the detector upward.
-        sample_up = np.array([-np.cos(sigma), np.sin(sigma)])
-        screen_normal = np.array([np.cos(theta), -np.sin(theta)])
-        screen_up = np.array([np.sin(theta), np.cos(theta)])
+        # Unit vectors (Y, Z) in the microscope reference frame, with Y
+        # from the detector to the sample and Z up (in their starting
+        # positions). A positive detector tilt points the screen normal
+        # (toward the sample) up, which moves features on the detector
+        # upward.
+        sample_up = np.array([np.cos(sigma), np.sin(sigma)])
+        screen_normal = np.array([np.cos(theta), np.sin(theta)])
+        screen_up = np.array([-np.sin(theta), np.cos(theta)])
 
         # Positions are in fractions of the detector height
         map_indices = np.indices((5, 7))
@@ -1060,7 +1061,7 @@ class TestFitPC:
         pos = row[:, np.newaxis] * sample_up
         pcx = 0.5 + col
         pcy = 0.3 - pos @ screen_up
-        pcz = 0.6 - pos @ screen_normal
+        pcz = 0.6 + pos @ screen_normal
 
         det = kp.detectors.EBSDDetector(
             shape=(60, 60),
