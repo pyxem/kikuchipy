@@ -19,8 +19,8 @@
 name: Perhaps make a tagged release
 
 # Trigger workflow when commits to the main branch contain a change in
-# the kikuchipy/__init__.py file. This is because this workflow should
-# only run when a tagged release draft is to be made.
+# the src/kikuchipy/__init__.py file. This is because this workflow
+# should only run when a tagged release draft is to be made.
 
 on:
   push:

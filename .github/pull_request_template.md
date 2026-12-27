@@ -38,4 +38,4 @@ See the [kikuchipy AI policy](https://github.com/pyxem/kikuchipy/blob/main/AI-PO
 - [ ] New functions are imported in corresponding `__init__.pyi`.
 - [ ] New features, API changes, and deprecations are mentioned in the unreleased
       section in `CHANGELOG.rst`.
-- [ ] New contributors are added to `kikuchipy/__init__.py` and `.zenodo.json`.
+- [ ] New contributors are added to `src/kikuchipy/__init__.py` and `.zenodo.json`.
