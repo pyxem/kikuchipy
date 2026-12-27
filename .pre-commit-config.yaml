@@ -18,7 +18,7 @@
 ##
 
 default_install_hook_types: [pre-commit, commit-msg]
-exclude: ^\.github/pull_request_template.md|AI-POLICY.md
+exclude: ^\.github/pull_request_template.md|AI-POLICY.md|AGENTS.md
 
 repos:
   # https://docs.astral.sh/ruff/configuration
