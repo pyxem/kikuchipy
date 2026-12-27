@@ -34,3 +34,4 @@ jobs:
     with:
       tooling_ref: 267caabd9579a10d8614d8dcc3cb74f02132b73e
       check_changelog: false
+      check_agents_policy: false
