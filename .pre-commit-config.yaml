@@ -16,7 +16,6 @@
 ## You should have received a copy of the GNU General Public License
 ## along with kikuchipy. If not, see <http://www.gnu.org/licenses/>.
 ##
-
 default_install_hook_types: [pre-commit, commit-msg]
 exclude: ^\.github/pull_request_template.md|AI-POLICY.md|AGENTS.md
 
@@ -42,6 +41,7 @@ repos:
         # The anchor &name can be referred to with *name elsewhere
         files: &bsd_files |
           (?x)^(
+            scripts/git_line_additions.py|
             src/kikuchipy/_constants\.py|
             src/kikuchipy/io/plugins/ebsdsim_master_pattern/.*
           )$

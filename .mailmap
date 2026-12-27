@@ -1,0 +1,22 @@
+# Maps commit emails to one name per contributor, so that commands like
+# "git log", "git shortlog" and "git blame" don't split contributors.
+# Names match those in "credits" in src/kikuchipy/__init__.py.
+# Format: Proper Name <commit email>.
+# See "man gitmailmap" or https://git-scm.com/docs/gitmailmap.
+
+Håkon Wiik Ånes <hwaanes@gmail.com>
+Lars Andreas Hastad Lervik <friedkitteh@gmail.com>
+Lars Andreas Hastad Lervik <lalervik@stud.ntnu.no>
+Ole Natlandsmyr <olenat@stud.ntnu.no>
+Ole Natlandsmyr <34620114+onatlandsmyr@users.noreply.github.com>
+Thomas G. Woodcock <tgwoodcock@users.noreply.github.com>
+Jørgen Sørhaug <jorgen.sorhaug@sintef.no>
+Jørgen Sørhaug <88878321+jorgenasorhaug@users.noreply.github.com>
+Tina Bergh <tina.bergh@ntnu.no>
+Tina Bergh <tinabe@ntnu.no>
+Claire Griesbach <clairegriesbach@gmail.com>
+Andreas V. Bugten <andreas.v.bugten@ntnu.no>
+Andreas V. Bugten <106192446+AndreasBugten@users.noreply.github.com>
+Erlend Mikkelsen Østvold <99336047+Erlendos12@users.noreply.github.com>
+Zhou Xu <x.zhou@hotmail.com>
+Zhou Xu <zhou.xu@monash.edu>
