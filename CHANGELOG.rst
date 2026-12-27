@@ -17,23 +17,11 @@ were listed in alphabetical order by first name until version 0.7.0.
 Unreleased
 ==========
 
-Added
------
-
 Fixed
 -----
 - The sample tilt returned from ``EBSDDetector.fit_pc()`` is now correct when the
   detector tilt is not 0.
   (`#859 <https://github.com/pyxem/kikuchipy/pull/859>`_)
-
-Changed
--------
-
-Removed
--------
-
-Deprecated
-----------
 
 
 0.15.0 (2026-12-13)
