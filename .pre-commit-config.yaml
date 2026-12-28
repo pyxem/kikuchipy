@@ -16,8 +16,8 @@
 ## You should have received a copy of the GNU General Public License
 ## along with kikuchipy. If not, see <http://www.gnu.org/licenses/>.
 ##
-
-exclude: ^\.github/pull_request_template.md
+default_install_hook_types: [pre-commit, commit-msg]
+exclude: ^\.github/pull_request_template.md|AI-POLICY.md|AGENTS.md
 
 repos:
   # https://docs.astral.sh/ruff/configuration
@@ -38,12 +38,23 @@ repos:
     hooks:
       - id: licenseheaders
         name: licenseheaders (BSD-3-Clause)
-        files: ^src/kikuchipy/(_constants\.py|io/plugins/ebsdsim_master_pattern/)
+        # The anchor &name can be referred to with *name elsewhere
+        files: &bsd_files |
+          (?x)^(
+            scripts/git_line_additions.py|
+            src/kikuchipy/_constants\.py|
+            src/kikuchipy/io/plugins/ebsdsim_master_pattern/.*
+          )$
         args: ["-t", ".license_bsd.tmpl", "-cy", "-n", "kikuchipy", "-f"]
       - id: licenseheaders
         name: licenseheaders (GPL-3.0-or-later)
-        exclude: ^src/kikuchipy/(_constants\.py|io/plugins/ebsdsim_master_pattern/)
+        exclude: *bsd_files
         args: ["-t", ".license.tmpl", "-cy", "-n", "kikuchipy", "-f"]
+  - repo: https://github.com/hyperspy/.github
+    # Keep this revision in sync with .github/workflows/ai_policy_compliance.yml
+    rev: 267caabd9579a10d8614d8dcc3cb74f02132b73e
+    hooks:
+      - id: check-ai-co-author
 
 # https://pre-commit.ci/#configuration
 ci:

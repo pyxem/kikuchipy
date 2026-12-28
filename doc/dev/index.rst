@@ -41,6 +41,7 @@ We also have a `Gitter chat <https://gitter.im/pyxem/kikuchipy>`__.
     running_writing_tests.rst
     adding_to_data_module.rst
     improving_performance.rst
+    coding_with_ai_assistants.rst
     licensing_considerations.rst
     continuous_integration.rst
     maintaining_package_credits.rst
