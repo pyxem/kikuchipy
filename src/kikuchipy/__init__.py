@@ -30,6 +30,7 @@ credits = [
     "Claire Griesbach",
     "Eric Prestat",
     "Austin Gerlt",
+    "Jan Jakub Rusak",
     "Andreas V. Bugten",
     "Erlend Mikkelsen Østvold",
     "Sebastian Samberger",
