@@ -19,22 +19,23 @@
 
 import lazy_loader
 
-# Initial committer first, then sorted by line contributions
+# Initial committer first, then sorted by line contributions, excluding
+# notebooks
 credits = [
     "Håkon Wiik Ånes",
     "Lars Andreas Hastad Lervik",
     "Ole Natlandsmyr",
-    "Thomas G. Woodcock",
     "Jørgen Sørhaug",
+    "Thomas G. Woodcock",
     "Tina Bergh",
     "Claire Griesbach",
     "Eric Prestat",
     "Austin Gerlt",
     "Jan Jakub Rusak",
-    "Andreas V. Bugten",
     "Erlend Mikkelsen Østvold",
     "Sebastian Samberger",
     "Zhou Xu",
+    "Andreas V. Bugten",
     "Carter Francis",
     "Magnus Nord",
     "Tijmen Vermeij",
