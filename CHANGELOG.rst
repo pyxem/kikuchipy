@@ -14,8 +14,8 @@ List entries are sorted in descending chronological order. Contributors to each 
 were listed in alphabetical order by first name until version 0.7.0.
 
 
-Unreleased
-==========
+0.15.1 (2026-12-28)
+===================
 
 Fixed
 -----
