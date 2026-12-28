@@ -21,7 +21,7 @@ Fixed
 -----
 - The sample tilt returned from ``EBSDDetector.fit_pc()`` is now correct when the
   detector tilt is not 0.
-  (`#859 <https://github.com/pyxem/kikuchipy/pull/859>`_)
+  (`#862 <https://github.com/pyxem/kikuchipy/pull/862>`_)
 
 
 0.15.0 (2026-12-13)
@@ -54,9 +54,6 @@ Changed
   learning results instead of 32-bit floats by default.
   The model signal keeps a copy of the learning results, like in HyperSpy.
   (`#850 <https://github.com/pyxem/kikuchipy/pull/850>`_)
-
-Removed
--------
 
 Deprecated
 ----------
