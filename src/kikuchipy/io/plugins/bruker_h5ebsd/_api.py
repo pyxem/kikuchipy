@@ -170,6 +170,9 @@ class BrukerH5EBSDReader(H5EBSDReader):
             )
         )
         if pc.size > 3:
+            if indices is not None:
+                # Sort into the same map order as the patterns
+                pc = pc[indices]
             pc = pc.reshape((ny, nx, 3))
         scan_dict["detector"] = EBSDDetector(
             shape=(sy, sx),

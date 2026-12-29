@@ -18,6 +18,7 @@
 #
 
 import h5py
+import numpy as np
 import pytest
 
 import kikuchipy as kp
@@ -59,3 +60,27 @@ class TestBrukerH5EBSD:
         det = kp.load(bruker_h5ebsd_file).detector
         assert det.sample_tilt == 65.5
         assert det.tilt == 4.2
+
+    @pytest.mark.parametrize("lazy", [False, True])
+    def test_load_roi_pc_order(self, bruker_h5ebsd_roi_file, lazy):
+        # Give each point in the file a unique PC and a constant pattern
+        # equal to its index in the file, so that they can be compared
+        with h5py.File(bruker_h5ebsd_roi_file, mode="r+") as f:
+            data = f["Scan 0/EBSD/Data"]
+            n = data["PCX"].size
+            idx = np.arange(n)
+            data["PCX"][()] = 0.1 + 0.01 * idx
+            data["PCY"][()] = 0.3 + 0.01 * idx
+            data["DD"][()] = 0.5 + 0.01 * idx
+            data["RawPatterns"][()] = idx[:, None, None]
+
+        s = kp.load(bruker_h5ebsd_roi_file, lazy=lazy)
+        idx_map = np.asarray(s.data[..., 0, 0])
+
+        # Map order given by IX and IY, which differs from the file order
+        assert np.array_equal(idx_map, [[1, 2], [0, 3], [4, 5]])
+
+        assert s.detector.navigation_shape == (3, 2)
+        assert np.allclose(s.detector.pcx, 0.1 + 0.01 * idx_map)
+        assert np.allclose(s.detector.pcy, 0.3 + 0.01 * idx_map)
+        assert np.allclose(s.detector.pcz, 0.5 + 0.01 * idx_map)
