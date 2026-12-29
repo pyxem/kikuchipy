@@ -13,7 +13,6 @@ for supported version identifiers.
 
 Preparation
 ===========
-
 - Locally, create a minor release branch from the ``develop`` branch when making a minor
   release, or create a patch release branch from the ``main`` branch when making a patch
   release.
@@ -30,20 +29,22 @@ Preparation
 - For a minor release, update the documentation version switcher list
   ``doc/_static/switcher.json``.
   The list has one entry per minor version (MAJOR.MINOR), pointing to the latest patch.
-  Change the "version" and "name" of the stable entry to the new minor version, e.g.
+  Change the version and name of the stable entry to the new minor version, e.g.
   "0.42" and "0.42 (stable)".
   Add an entry for the previous minor version pointing to its latest patch, e.g. with
-  "version" and "name" "0.41" and "url" "https://kikuchipy.org/en/v0.41.2/".
+  version and name set to "0.41" and the URL ``"https://kikuchipy.org/en/v0.41.2/"``.
   For a patch release of the stable version, no changes are needed, since the stable
-  entry points to "https://kikuchipy.org/en/stable/".
+  entry points to ``"https://kikuchipy.org/en/stable/"``.
   All versions of the documentation read this list from the ``latest`` documentation,
   so the changes are visible once ``main`` is merged onto ``develop`` after the release.
 
-- Ensure all contributors are included and sorted correctly by reviewing the contributor
-  list ``__credits__`` in ``kikuchipy/__init__.py``.
-  Do the same for the Zenodo contributors file ``.zenodo.json``.
+- Review the contributors ``__credits__`` in ``src/kikuchipy/__init__.py``.
+  Run ``python scripts/git_line_additions.py`` and compare that list to the credits list
+  to ensure everyone is included and sorted correctly.
+  Use the same ordering in the ``zenodo.json`` file.
+  Take care to format the Zenodo metadata correctly (e.g. no trailing commas).
 
-- Increment the version number in ``kikuchipy/__init__.py``.
+- Increment the version number in ``src/kikuchipy/__init__.py``.
   Review and clean up ``CHANGELOG.rst`` as per Keep a Changelog.
 
 - Make a PR of the release branch to ``main``.
@@ -54,9 +55,8 @@ Preparation
 
 Tag and release
 ===============
-
-- If the ``__version__`` in ``kikuchipy/__init__.py`` on ``main`` has changed in a new
-  commit, a tagged, annotated release *draft* is automatically created.
+- If the ``__version__`` in ``src/kikuchipy/__init__.py`` on ``main`` has changed in a
+  new commit, a tagged, annotated release *draft* is automatically created.
   If ``__version__`` is now "0.42.0", the release name is "kikuchipy 0.42.0" and the
   tag name is "v0.42.0".
   The tag target will be the ``main`` branch.
@@ -86,7 +86,6 @@ If automatic creation of a tagged release draft fails, we can create it manually
 
 Post-release action
 ===================
-
 - Monitor the `documentation build <https://readthedocs.org/projects/kikuchipy/builds>`__
   to ensure that the new stable documentation is successfully built from the release.
   If a patch release was made, on a successful build, hide (don't deactivate) the

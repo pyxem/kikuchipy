@@ -1035,6 +1035,51 @@ class TestFitPC:
 
         plt.close("all")
 
+    @pytest.mark.parametrize("transformation", ["affine", "projective"])
+    @pytest.mark.parametrize("tilt", [-5, 0, 5, 10])
+    def test_fit_pc_sample_tilt(self, tilt, transformation):
+        """Sample tilt is recovered also when the detector is tilted.
+
+        PCs are calculated from the positions of points in the sample
+        plane relative to the detector screen.
+        """
+        sample_tilt = 70
+        sigma, theta = np.deg2rad([sample_tilt, tilt])
+
+        # Unit vectors (Y, Z) in the microscope reference frame, with Y
+        # from the detector to the sample and Z up (in their starting
+        # positions). A positive detector tilt points the screen normal
+        # (toward the sample) up, which moves features on the detector
+        # upward.
+        sample_up = np.array([np.cos(sigma), np.sin(sigma)])
+        screen_normal = np.array([np.cos(theta), np.sin(theta)])
+        screen_up = np.array([-np.sin(theta), np.cos(theta)])
+
+        # Positions are in fractions of the detector height
+        map_indices = np.indices((5, 7))
+        row, col = 0.01 * map_indices.reshape((2, -1))
+        pos = row[:, np.newaxis] * sample_up
+        pcx = 0.5 + col
+        pcy = 0.3 - pos @ screen_up
+        pcz = 0.6 + pos @ screen_normal
+
+        det = kp.detectors.EBSDDetector(
+            shape=(60, 60),
+            pc=np.column_stack((pcx, pcy, pcz)),
+            sample_tilt=sample_tilt,
+            tilt=tilt,
+        )
+        det_fit = det.fit_pc(
+            pc_indices=map_indices.reshape((2, -1)),
+            map_indices=map_indices,
+            transformation=transformation,
+            plot=False,
+        )
+
+        assert np.allclose(det_fit.pc_flattened, det.pc)
+        assert det_fit.tilt == tilt
+        assert np.isclose(det_fit.sample_tilt, sample_tilt)
+
     def test_fit_pc_raises(self):
         grid_shape = (7, 5)
         pc_indices = kp.signals.util.grid_indices(grid_shape, self.det.navigation_shape)

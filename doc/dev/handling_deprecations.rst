@@ -10,12 +10,12 @@ before something is removed or changes, with a possible alternative to be used.
 
 The decorator should be placed right above the object signature to be deprecated::
 
-    @deprecate(since=0.8, removal=0.9, alternative="bar")
+    @deprecated(since=0.8, removal=0.9, alternative="bar")
     def foo(self, n: int) -> int:
         return n + 1
 
     @property
-    @deprecate(
+    @deprecated(
         since=0.9, removal=0.10, alternative="another", alternative_is_function=False
     )
     def this_property(self) -> int:
@@ -23,7 +23,7 @@ The decorator should be placed right above the object signature to be deprecated
 
 Parameters can be deprecated as well::
 
-    @deprecate_argument(name="n", since=0.8, removal=0.9, alternative="m")
+    @deprecated_argument(name="n", since=0.8, removal=0.9, alternative="m")
     def foo(self, n: int | None = None, m: int: int | None = None) -> int:
         if m is None:
             m = n

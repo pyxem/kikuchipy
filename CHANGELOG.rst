@@ -33,6 +33,16 @@ Deprecated
 ----------
 
 
+0.15.1 (2026-12-28)
+===================
+
+Fixed
+-----
+- The sample tilt returned from ``EBSDDetector.fit_pc()`` is now correct when the
+  detector tilt is not 0.
+  (`#862 <https://github.com/pyxem/kikuchipy/pull/862>`_)
+
+
 0.15.0 (2026-12-13)
 ===================
 
