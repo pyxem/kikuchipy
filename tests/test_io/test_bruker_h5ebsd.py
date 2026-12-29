@@ -77,8 +77,8 @@ class TestBrukerH5EBSD:
         s = kp.load(bruker_h5ebsd_roi_file, lazy=lazy)
         idx_map = np.asarray(s.data[..., 0, 0])
 
-        # File order of points differs from map order
-        assert not np.array_equal(idx_map.ravel(), idx)
+        # Map order given by IX and IY, which differs from the file order
+        assert np.array_equal(idx_map, [[1, 2], [0, 3], [4, 5]])
 
         assert s.detector.navigation_shape == (3, 2)
         assert np.allclose(s.detector.pcx, 0.1 + 0.01 * idx_map)

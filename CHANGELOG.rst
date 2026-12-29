@@ -21,6 +21,7 @@ Fixed
 -----
 - Projection centers (PCs) read from a Bruker h5ebsd file with a region of interest are
   now sorted into the same map order as the patterns.
+  (`#864 <https://github.com/pyxem/kikuchipy/pull/864>`_)
 
 
 0.15.1 (2026-12-28)
