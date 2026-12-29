@@ -14,6 +14,15 @@ List entries are sorted in descending chronological order. Contributors to each 
 were listed in alphabetical order by first name until version 0.7.0.
 
 
+Unreleased
+==========
+
+Fixed
+-----
+- Projection centers (PCs) read from a Bruker h5ebsd file with a region of interest are
+  now sorted into the same map order as the patterns.
+
+
 0.15.1 (2026-12-28)
 ===================
 
