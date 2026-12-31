@@ -113,7 +113,7 @@ Citing kikuchipy
 If you are using kikuchipy in your research, please help our scientific visibility by
 citing our work!
 
-Paper:
+Paper, https://doi.org/10.1093/mam/ozag097:
 
 .. code:: bibtex
 
