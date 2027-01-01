@@ -98,7 +98,8 @@ doc = [
     "sphinx                       >= 3.0.2",
     "sphinx-codeautolink[ipython] <  0.14",
     "sphinx-copybutton            >= 0.2.5",
-    "sphinx-design",
+    # 0.8.0 required for the 'card-header' role
+    "sphinx-design                >= 0.8.0",
     "sphinx-gallery",
     "sphinxcontrib-bibtex         >= 1.0",
     "vtk                          >= 9.5",
