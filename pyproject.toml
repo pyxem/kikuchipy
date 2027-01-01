@@ -101,6 +101,11 @@ doc = [
     # 0.8.0 required for the 'card-header' role
     "sphinx-design                >= 0.8.0",
     "sphinx-gallery",
+    "sphinx-llm",
+    # TODO: Replace tracking of 'main' when a release includes the
+    # target-ID anchor fix from PR #152, which is required for autodoc
+    # module links.
+    "sphinx-markdown-builder @ git+https://github.com/liran-funaro/sphinx-markdown-builder.git@main",
     "sphinxcontrib-bibtex         >= 1.0",
     "vtk                          >= 9.5",
 ]
