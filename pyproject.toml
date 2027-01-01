@@ -98,8 +98,15 @@ doc = [
     "sphinx                       >= 3.0.2",
     "sphinx-codeautolink[ipython] <  0.14",
     "sphinx-copybutton            >= 0.2.5",
-    "sphinx-design",
+    # 0.8.0 required for the 'card-header' role
+    "sphinx-design                >= 0.8.0",
     "sphinx-gallery",
+    "sphinx-llm",
+    # TODO: Replace tracking of 'main' when a release includes the
+    # target-ID anchor fix from PR #152, which is required for autodoc
+    # module links.
+    # Also remove tool.hatch.metadata.allow-direct-references below.
+    "sphinx-markdown-builder @ git+https://github.com/liran-funaro/sphinx-markdown-builder.git@main",
     "sphinxcontrib-bibtex         >= 1.0",
     "vtk                          >= 9.5",
 ]
@@ -146,6 +153,9 @@ path = "src/kikuchipy/__init__.py"
 # https://github.com/pypa/hatch/issues/492
 [tool.hatch.build.targets.wheel.sources]
 src = ""
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 include = ["src/kikuchipy"]

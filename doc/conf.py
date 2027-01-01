@@ -1,5 +1,5 @@
 #
-# Copyright 2019-2026 the kikuchipy developers
+# Copyright 2019-2027 the kikuchipy developers
 #
 # This file is part of kikuchipy.
 #
@@ -68,6 +68,7 @@ extensions = [
     "sphinx_copybutton",
     "sphinx_design",
     "sphinx_gallery.gen_gallery",
+    "sphinx_llm.txt",
 ]
 
 # Create links to references within kikuchipy's documentation to these
@@ -466,6 +467,35 @@ sphinx_gallery_conf = {
     "show_memory": False,  # Takes too long time
 }
 autosummary_generate = True
+
+# sphinx-llm
+# ----------
+# https://github.com/NVIDIA/sphinx-llm#readme
+# https://llmstxt.org/
+llms_txt_description = (
+    "kikuchipy is a library for processing, simulating and analyzing electron "
+    "backscatter diffraction (EBSD) patterns in Python, built on the tools for"
+    "multi-dimensional data analysis provided by the HyperSpy library."
+)
+llms_txt_full_build = True
+# Ignoring unknown node warnings for LLM documentation build.
+# TODO: Revisit when
+# https://github.com/liran-funaro/sphinx-markdown-builder/issues/96 is
+# fixed.
+llms_txt_suppress_unknown_node_warnings = [
+    "classifier",
+    "PassthroughTextElement",
+    "toctree",
+]
+
+# sphinx-markdown-builder
+# -----------------------
+# https://github.com/liran-funaro/sphinx-markdown-builder
+# Dynamically built markdown files are used by sphinx-llm (no need to
+# add sphinx-markdown-builder to 'extensions')
+markdown_http_base = ""
+markdown_anchor_signatures = True
+markdown_anchor_sections = True
 
 
 def custom_setup():
