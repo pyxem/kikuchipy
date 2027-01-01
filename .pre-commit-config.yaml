@@ -1,5 +1,5 @@
 ##
-## Copyright 2019-2026 the kikuchipy developers
+## Copyright 2019-2027 the kikuchipy developers
 ##
 ## This file is part of kikuchipy.
 ##
@@ -43,7 +43,8 @@ repos:
           (?x)^(
             scripts/git_line_additions.py|
             src/kikuchipy/_constants\.py|
-            src/kikuchipy/io/plugins/ebsdsim_master_pattern/.*
+            src/kikuchipy/io/plugins/ebsdsim_master_pattern/.*|
+            src/kikuchipy/data/_dummy_files/ebsdsim_master_pattern_npz.py
           )$
         args: ["-t", ".license_bsd.tmpl", "-cy", "-n", "kikuchipy", "-f"]
       - id: licenseheaders
