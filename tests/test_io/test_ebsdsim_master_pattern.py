@@ -1,5 +1,5 @@
 #
-# Copyright 2019-2026 the kikuchipy developers
+# Copyright 2019-2027 the kikuchipy developers
 #
 # This file is part of kikuchipy.
 #
@@ -48,7 +48,7 @@ class TestEbsdsimMasterPatternReader:
     def test_phase(self, ebsdsim_master_pattern_file):
         mp: kp.signals.EBSDMasterPattern = kp.load(ebsdsim_master_pattern_file)
 
-        assert mp.phase.name == "Ni"
+        assert mp.phase.name == "Ni (COD 4320486)"
         assert mp.phase.space_group.number == 225  # Fm-3m
         assert str(mp.phase.point_group.name) == "m-3m"
 
