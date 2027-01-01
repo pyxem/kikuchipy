@@ -26,7 +26,7 @@ Fixed
 Changed
 -------
 - Lowest supported version of ebsdsim >= 0.3.0, to take advantage of new developments.
-  (`#? <https://github.com/pyxem/kikuchipy/pull/?>`_)
+  (`#867 <https://github.com/pyxem/kikuchipy/pull/867>`_)
 
 Removed
 -------
